@@ -263,6 +263,53 @@
 			reg = <0x0 0x01300000 0x0 0x1000>;
 		};
 
+		otp: otp@1116000 {
+			compatible = "linkedsemi,ls2010-otp";
+			reg = <0x0 0x01116000 0x0 0x2000>;
+			reg-names = "otp";
+			linkedsemi,syscfg = <&cpu0_sys>;
+			/*
+			 * When the clock and reset providers are available:
+			 *   clocks = <&clk_otp_xtl>, <&clk_otp_ahb>;
+			 *   clock-names = "xtl", "ahb";
+			 *   resets = <&otp_reset>;
+			 *   reset-names = "otp";
+			 * Until then the bootloader must leave both clocks
+			 * running and the reset deasserted.
+			 *
+			 * Write access is opt-in and only for provisioning
+			 * images; the range must cover whole 128-byte
+			 * segments:
+			 *   linkedsemi,writable-range = <0x300 0x80>;
+			 *   linkedsemi,relaxed-write;	// mask semantics
+			 */
+			#address-cells = <1>;
+			#size-cells = <1>;
+			status = "disabled";
+
+			nvmem-layout {
+				compatible = "fixed-layout";
+				#address-cells = <1>;
+				#size-cells = <1>;
+
+				bg_vref_trim: bg-vref-trim@8 {
+					reg = <0x8 0x4>;
+				};
+
+				uart_trim: uart-trim@2c {
+					reg = <0x2c 0x4>;
+				};
+
+				secure_version: secure-version@60 {
+					reg = <0x60 0x4>;
+				};
+
+				uuid: uuid@b8 {
+					reg = <0xb8 0x10>;
+				};
+			};
+		};
+
 		cpu1_sys: syscon@60500000 {
 			compatible = "syscon";
 			reg = <0x0 0x60500000 0x0 0x1000>;
