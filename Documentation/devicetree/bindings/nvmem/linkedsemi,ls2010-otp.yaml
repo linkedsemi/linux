@@ -1,0 +1,141 @@
+# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
+%YAML 1.2
+---
+$id: http://devicetree.org/schemas/nvmem/linkedsemi,ls2010-otp.yaml#
+$schema: http://devicetree.org/meta-schemas/core.yaml#
+
+title: Linkedsemi LS2010 Secure OTP
+
+maintainers:
+  - Linkedsemi Software <support@linkedsemi.com>
+
+description: |
+  The LS2010 integrates a PUFsecurity PSRT_028CW03D_B53B Secure OTP.
+  The system-side AHB aperture exposes the OTP2 data window plus the
+  PIF/CFG/PTR/PTC/PTM register blocks.  This binding exposes the OTP2
+  data window as an NVMEM device.
+
+  The OTP2 window is 2 KiB (SYS_OTP_SIZE = 16 Kbit).  Cells can only be
+  programmed from 0 to 1; programming is irreversible.
+
+properties:
+  compatible:
+    const: linkedsemi,ls2010-otp
+
+  reg:
+    maxItems: 1
+    description: |
+      OTP AHB aperture (OTP2 + PIF + CFG + PTM).  The register blocks
+      start at offset 0x1100, so the window must be at least 0x13b8
+      bytes; use 0x2000 to match the SoC address map.
+
+  reg-names:
+    items:
+      - const: otp
+
+  linkedsemi,syscfg:
+    $ref: /schemas/types.yaml#/definitions/phandle
+    description:
+      Phandle to the SoC syscon containing otp_hnonsec (+0x2f0) and
+      otp_init (+0x2f4).  otp_hnonsec selects whether the OTP secure
+      range check applies to this AHB master; otp_init is only logged
+      because the IP's own CFG+0x20 is the authoritative init status.
+      Optional; without it the driver assumes a non-secure AHB access.
+
+  clocks:
+    maxItems: 2
+
+  clock-names:
+    items:
+      - const: xtl
+      - const: ahb
+
+  resets:
+    maxItems: 1
+
+  reset-names:
+    items:
+      - const: otp
+
+  linkedsemi,xtl-period-ns:
+    description:
+      Expected clk_xtl period in nanoseconds.  The hard macro supports
+      20..100 ns.  This is a hardware sign-off value and is only used
+      for a probe-time sanity warning; it does not configure the IP.
+    minimum: 20
+    maximum: 100
+
+  linkedsemi,relaxed-write:
+    description: |
+      Switch the write path from value semantics to mask semantics.
+      By default a write fails with -EIO if any requested 0 bit is
+      already programmed to 1.  With this property the driver only
+      programs the requested 1 bits and leaves all other bits alone.
+      Intended for provisioning flows; do not enable it on a device
+      that userspace may write.
+    type: boolean
+
+  linkedsemi,writable-range:
+    description: |
+      Optional start offset and length in bytes inside the OTP2 window
+      that the driver may write.  If omitted, the NVMEM device is
+      read-only.  Both values must be multiples of 128 bytes, the
+      cde_lckwd segment size, and the range must not cover segments
+      that production has locked, secured, or reserved for key payload.
+    $ref: /schemas/types.yaml#/definitions/uint32-array
+    items:
+      - description: start offset inside OTP2, multiple of 128
+      - description: length in bytes, multiple of 128
+
+  linkedsemi,dump-key-headers:
+    description:
+      Read and log the 16 key_header entries at OTP2 0xc8..0xe7 during
+      probe.  The key area may be secure, so this is opt-in.
+    type: boolean
+
+  nvmem-layout:
+    $ref: /schemas/nvmem/layouts/nvmem-layout.yaml#
+
+  '#address-cells':
+    const: 1
+
+  '#size-cells':
+    const: 1
+
+required:
+  - compatible
+  - reg
+  - reg-names
+
+additionalProperties: false
+
+examples:
+  - |
+    syscon: syscon@1300000 {
+        compatible = "syscon";
+        reg = <0x01300000 0x1000>;
+    };
+
+    otp: otp@1116000 {
+        compatible = "linkedsemi,ls2010-otp";
+        reg = <0x01116000 0x2000>;
+        reg-names = "otp";
+        linkedsemi,syscfg = <&syscon>;
+
+        #address-cells = <1>;
+        #size-cells = <1>;
+
+        nvmem-layout {
+            compatible = "fixed-layout";
+            #address-cells = <1>;
+            #size-cells = <1>;
+
+            bg_vref_trim: bg-vref-trim@8 {
+                reg = <0x8 0x4>;
+            };
+
+            uuid: uuid@b8 {
+                reg = <0xb8 0x10>;
+            };
+        };
+    };

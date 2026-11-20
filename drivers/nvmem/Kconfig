@@ -177,6 +177,20 @@ config NVMEM_LPC18XX_OTP
 	  To compile this driver as a module, choose M here: the module
 	  will be called nvmem_lpc18xx_otp.
 
+config NVMEM_LS2010_OTP
+	tristate "Linkedsemi LS2010 Secure OTP support"
+	depends on ARCH_LINKEDSEMI || COMPILE_TEST
+	depends on HAS_IOMEM
+	select MFD_SYSCON
+	help
+	  Say Y here to expose the OTP2 data window of the Linkedsemi
+	  LS2010 Secure OTP as an NVMEM device.  The PIF and CFG blocks
+	  are used internally for initialization and write-permission
+	  checks.
+
+	  This driver can also be built as a module. If so, the module
+	  will be called ls2010-otp.
+
 config NVMEM_MAX77759
 	tristate "Maxim Integrated MAX77759 NVMEM Support"
 	depends on MFD_MAX77759
