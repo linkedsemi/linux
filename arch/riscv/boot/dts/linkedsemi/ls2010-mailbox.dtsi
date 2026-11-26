@@ -10,7 +10,9 @@
  *   ch4 — MMBI     (Mailbox-Managed BMC Interface, platform client)
  *
  * The shared window and its layout are owned by the E906 firmware
- * (Zephyr mbox driver, initiator role); see the mailbox node below.
+ * (Zephyr mbox driver, initiator role): the 4 KiB MBOX FIFO region
+ * sits at 0x602000 and the host-facing shared environments follow in
+ * the next page at 0x603000.  See the mailbox node below.
  * Included by ls2010-common.dtsi; the /reserved-memory, /aliases and /soc
  * blocks merge with the ones in ls2010-common.dtsi, so shared-memory
  * reservations, aliases and mailbox client nodes stay in their original
@@ -20,14 +22,6 @@
  */
 
 / {
-	reserved-memory {
-		/* E906 <-> C908 mailbox shared SRAM (16K), non-cacheable */
-		mbox_shared: mbox-shared@600000 {
-			no-map;
-			reg = <0x0 0x00600000 0x0 0x4000>;
-		};
-
-	};
 
 	aliases {
 		vuart0 = &vuart0;
@@ -37,35 +31,35 @@
 	};
 
 	soc {
-		mailbox: mailbox@600000 {
+		mailbox: mailbox@602000 {
 			compatible = "linkedsemi,ls-mbox";
-			reg = <0x0 0x00600000 0x0 0x1000>;	/* shared SRAM (RX/TX FIFOs) */
-			interrupts = <102 4>;
+			reg = <0x0 0x00602000 0x0 0x1000>;	/* MBOX FIFO region + mbox_info (E906 mbox_memory) */
+			interrupts = <104 4>;			/* CPU_SOFT0_E906_INTR, PLIC 104 */
 			#mbox-cells = <5>;	/* chan, tx_w, tx_d, rx_w, rx_d */
-			tx-syscon = <&cpu1_sys>;	/* CPU1_SYS_CFG: TX doorbell */
-			rx-syscon = <&cpu0_sys>;	/* CPU0_SYS_CFG: RX intr clear */
-			tx-intr-set-offset = <0x02c8>;
-			rx-intr-clr-offset = <0x01fc>;
+			tx-syscon = <&cpu1_sys>;	/* CPU1_SYS_CFG: C908->E906 doorbell */
+			rx-syscon = <&cpu0_sys>;	/* CPU0_SYS_CFG: E906->C908 doorbell */
+			tx-intr-set-offset = <0x02c4>;	/* CPU_SOFT0_C908_INTR: write 1 to set */
+			rx-intr-clr-offset = <0x01f8>;	/* CPU_SOFT0_E906_INTR: write 0 to clear */
 			status = "disabled";
 		};
 
-		kcs0: kcs@601000 {
+		kcs0: kcs@603000 {
 			compatible = "linkedsemi,ls-kcs-bmc";
-			reg = <0x0 0x00601000 0x0 0x100>;	/* reg#0 shadow host_kcs_env */
+			reg = <0x0 0x00603000 0x0 0x10>;	/* reg#0 host_kcs_env (E906 kcs-env-addr) */
 			mboxes = <&mailbox 0 4 3 4 3>;	/* chan0, tx 4B×3, rx 4B×3 */
 			kcs_chan = <1>;
 			status = "disabled";
 		};
 
-		vuart0: vuart@601100 {
+		vuart0: vuart@603010 {
 			compatible = "linkedsemi,ls-vuart";
-			reg = <0x0 0x00601100 0x0 0x100>;	/* reg#0 host_vuart_fifo (PLACEHOLDER; independent of mbox data FIFOs, see above) */
+			reg = <0x0 0x00603010 0x0 0x40>;	/* reg#0 host_vuart_fifo (E906 fifo_base) */
 			mboxes = <&mailbox 1 8 3 8 3>;	/* chan1, tx 8B×3, rx 8B×3 */
 			status = "disabled";
 		};
 
 		/*
-		 * ch3: VWire (multi-group Down-VWire) over mailbox.
+		 * ch2: VWire (multi-group Down-VWire) over mailbox.
 		 *
 		 * The E906 (zephyr/drivers/espi/espi_ls.c) sends a
 		 * struct espi_vwire_msg { u8 vw_idx; u8 vw_val; } event for
@@ -83,12 +77,11 @@
 		 *		u8 ms_vw_val[8];
 		 *	};
 		 *
-		 * h2b-vw-base is the C908-view address of that structure —
-		 * the sysevent mirror at the tail of the E906's eSPI0
-		 * controller window (0x40045000 + 0xff0), the same value the
-		 * E906 espi_bmc_ls driver consumes.  Linux maps it for the
-		 * RX path; upstream VW updates travel in the mailbox message
-		 * itself (LS_ESPI_VW_PUT_VW ioctl).
+		 * h2b-vw-base is the address of that structure in the
+		 * shared SRAM, matching the h2b-vw-base property of the
+		 * E906 firmware's espi0 node (0x00603050).  Linux maps it
+		 * for the RX path; upstream VW updates travel in the
+		 * mailbox message itself (LS_ESPI_VW_PUT_VW ioctl).
 		 *
 		 *   - mboxes chan2 = Linux-side channel for VW events; the
 		 *     width/depth cells must match the E906 firmware's mbox
@@ -98,7 +91,7 @@
 		vw0: vw {
 			compatible = "linkedsemi,ls-espi-vw";
 			mboxes = <&mailbox 2 4 3 4 3>;	/* chan2, tx 4B×3, rx 4B×3 */
-			h2b-vw-base = <0x40045ff0>;	/* C908 view of struct espi_h2b_vw_base */
+			h2b-vw-base = <0x00603050>;	/* struct espi_h2b_vw_base in shared SRAM */
 			status = "disabled";
 		};
 
@@ -118,16 +111,17 @@
 		 * never sends on this channel; it is receive-only.
 		 *
 		 *   - reg = C908 view of the firmware's host_pcc_env in the
-		 *     shared SRAM (the E906's pcc-env-addr property).
+		 *     shared SRAM (the E906's pcc-env-addr property, now
+		 *     0x00603100).
 		 *   - mboxes chan3 = Linux-side channel for the post code
 		 *     events; the width/depth cells must match the E906
-		 *     firmware's mbox node exactly (2-byte records).
+		 *     firmware's mbox node exactly (8-byte slots, depth 16).
 		 *   - status = "disabled": board DTS overrides to "okay".
 		 */
-		pcc0: pcc@602000 {
+		pcc0: pcc@603100 {
 			compatible = "linkedsemi,ls-pcc";
-			reg = <0x0 0x00602000 0x0 0x1000>;	/* struct host_pcc_env, 12B env + 128×2B */
-			mboxes = <&mailbox 3 2 4 2 4>;	/* chan3, tx 2B×4, rx 2B×4 */
+			reg = <0x0 0x00603100 0x0 0x200>;	/* struct host_pcc_env, 12B env + 128×2B (E906 pcc-env-addr) */
+			mboxes = <&mailbox 3 8 16 8 16>;	/* chan3, tx 8B×16, rx 8B×16 */
 			status = "disabled";
 		};
 
@@ -148,7 +142,11 @@
 		 *
 		 *   - mboxes chan4 = Linux-side MMBI channel; the width/depth
 		 *     cells must match the E906 firmware's mbox node exactly
-		 *     (12-byte records, one struct ls_mmbi_msg).
+		 *     (12-byte slots, depth 16, one struct ls_mmbi_msg).
+		 *     NOTE: the current E906 fixture overlay still declares
+		 *     ch4 as 8B x 16, which cannot carry the 12-byte MMBI
+		 *     messages and will fail the width check; the E906 side
+		 *     must be updated to 12B x 16 to match this node.
 		 *   - vw-idx/vw-data are the virtual wire index/data carried
 		 *     in MMBI_HOST_INT.
 		 *   - channel-size = per-channel space sizes (7 entries), laid
@@ -159,7 +157,7 @@
 		espi_mmbi0: mmbi {
 			compatible = "linkedsemi,ls-espi-mmbi";
 			memory-region = <&mmbi_mem1>;
-			mboxes = <&mailbox 4 12 3 12 3>;	/* chan4, tx 12B×3, rx 12B×3 */
+			mboxes = <&mailbox 4 12 16 12 16>;	/* chan4, tx 12B×16, rx 12B×16 */
 			vw-idx = <6>;				/* VW index in MMBI_HOST_INT */
 			vw-data = <0x11>;			/* VW data in MMBI_HOST_INT (SCI) */
 			channel-size = <0x1000 0x0 0x0 0x0 0x0 0x0 0x0>;
