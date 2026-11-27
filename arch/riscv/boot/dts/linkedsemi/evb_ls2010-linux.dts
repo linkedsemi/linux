@@ -80,4 +80,5 @@
 &ls_pcie_vhub { status = "okay"; };
 // &ls_mmbi { status = "okay"; };
 &peci0 { status = "okay"; };
+&trng0 { status = "okay"; };
 /* PECI1 not brought out to any physical ball — keep disabled */

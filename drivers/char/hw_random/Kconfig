@@ -631,3 +631,14 @@ config UML_RANDOM
 	  entropy pool.
 
 	  If unsure, say Y.
+
+config LINKEDSEMI_TRNG
+	tristate "Linkedsemi LS2010 true random number generator"
+	depends on OF && (ARCH_LINKEDSEMI || COMPILE_TEST)
+	help
+	  Hardware random number generator driver for the Linkedsemi LS2010
+	  SoC. The TRNG returns 128 bits of random data per command and
+	  feeds the kernel hwrng framework.
+
+	  To compile this driver as a module, choose M here: the module
+	  will be called linkedsemi-trng.

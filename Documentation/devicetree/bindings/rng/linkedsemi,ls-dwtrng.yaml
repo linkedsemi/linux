@@ -1,0 +1,48 @@
+# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
+%YAML 1.2
+---
+$id: http://devicetree.org/schemas/rng/linkedsemi,ls-dwtrng.yaml#
+$schema: http://devicetree.org/meta-schemas/core.yaml#
+
+title: Linkedsemi LS2010 true random number generator
+
+maintainers:
+  - Qiaozekun <zkqiao@linkedsemi.com>
+
+description: |
+  The TRNG returns 128 bits of random data per GEN_RANDOM command. After
+  2^19 generated bits the internal state must be advanced with a separate
+  ADVANCE_STATE command before more data can be requested.
+
+properties:
+  compatible:
+    const: linkedsemi,ls-dwtrng
+
+  reg:
+    maxItems: 1
+
+  clocks:
+    maxItems: 1
+
+  resets:
+    maxItems: 1
+
+  interrupts:
+    maxItems: 1
+    description:
+      Command completion interrupt. When present, the driver waits for
+      command completion through this interrupt; when absent, it polls
+      ISTAT.DONE instead.
+
+required:
+  - compatible
+  - reg
+
+additionalProperties: false
+
+examples:
+  - |
+    rng@40004000 {
+        compatible = "linkedsemi,ls-dwtrng";
+        reg = <0x40004000 0x400>;
+    };
