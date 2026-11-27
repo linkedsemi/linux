@@ -1,0 +1,105 @@
+# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
+%YAML 1.2
+---
+$id: http://devicetree.org/schemas/rtc/linkedsemi,ls-rtc.yaml#
+$schema: http://devicetree.org/meta-schemas/core.yaml#
+
+title: Linkedsemi RTCV2 Real Time Clock
+
+maintainers:
+  - Linkedsemi Software <support@linkedsemi.com>
+
+description: |
+  The Linkedsemi RTCV2 block provides a calendar and a one-shot alarm.
+  It is used on the LS101x, LSQSH/CMU610 and LS2010 SoCs.  The LS2010
+  gates the RTC reference clock in CPU0_SYS_CFG, which this binding
+  describes through the linkedsemi,syscfg phandle.
+
+  The hardware stores seconds, minutes, hours, months and week days as
+  1-based counters and the day and year counters directly.  The driver
+  converts to and from the Linux RTC representation.  The TIME and CAL
+  registers are shared between the calendar load path and the alarm
+  target; the driver handles the required rtc_en/rtc_set_tggl sequence.
+
+properties:
+  compatible:
+    oneOf:
+      - items:
+          - const: linkedsemi,ls2010-rtc
+          - const: linkedsemi,ls-rtc
+      - const: linkedsemi,ls-rtc
+    description: |
+      The LS2010 specific compatible enables the CPU0_SYS_CFG RTC clock
+      gate.  The generic fallback is for an RTCV2 block whose reference
+      clock is already running.
+
+  reg:
+    maxItems: 1
+
+  interrupts:
+    maxItems: 1
+
+  linkedsemi,syscfg:
+    $ref: /schemas/types.yaml#/definitions/phandle
+    description: |
+      Phandle to the CPU0_SYS_CFG syscon.  On LS2010, offset 0x0d8
+      selects the RTC clock source, offset 0x0dc bit 0 gates it, and
+      offset 0x188 bit 18 gates the RTC APB clock.  The driver enables
+      the APB gate; the source mux and its gate are programmed by the
+      bootloader and only verified here.  Optional; if omitted, the
+      driver assumes the bootloader has already enabled the clocks.
+
+  linkedsemi,cyc-1hz:
+    $ref: /schemas/types.yaml#/definitions/uint32
+    default: 32768
+    minimum: 1
+    maximum: 0x100000
+    description: |
+      Number of RTC reference clock cycles in one second.  The value is
+      programmed into CALIB.cyc_1hz_m1 (the register stores value - 1).
+      It must match the source selected by linkedsemi,rtc-clk-src.
+
+  linkedsemi,calib-cyc:
+    $ref: /schemas/types.yaml#/definitions/uint32
+    default: 0
+    maximum: 255
+    description: |
+      Extra reference clock cycles added to one second per minute when
+      calibration is enabled.  The driver enables CALIB.calib_en only
+      when this value is non-zero.
+
+  linkedsemi,rtc-clk-src:
+    $ref: /schemas/types.yaml#/definitions/uint32
+    enum: [1, 2]
+    default: 1
+    description: |
+      Expected value of CPU0_SYS_CFG 0x0d8 (rtc_clk source select), as
+      programmed by the bootloader.  1 selects clk_cpll_32k and 2
+      selects clk_bpll_50m; the reset value 0 selects no clock and is
+      invalid.  The driver only cross-checks the hardware value and
+      never writes the mux, because re-selecting it would gate a running
+      counter.  When this property is omitted, no cross-check is done.
+
+required:
+  - compatible
+  - reg
+  - interrupts
+
+additionalProperties: false
+
+examples:
+  - |
+    #include <dt-bindings/interrupt-controller/irq.h>
+
+    syscon: syscon@1300000 {
+        compatible = "syscon";
+        reg = <0x01300000 0x1000>;
+    };
+
+    rtc: rtc@42126000 {
+        compatible = "linkedsemi,ls2010-rtc", "linkedsemi,ls-rtc";
+        reg = <0x42126000 0x100>;
+        interrupts = <116 IRQ_TYPE_LEVEL_HIGH>;
+        linkedsemi,syscfg = <&syscon>;
+        linkedsemi,cyc-1hz = <32768>;
+    };
