@@ -1807,6 +1807,22 @@ config RTC_DRV_LPC32XX
 	  This driver can also be built as a module. If so, the module
 	  will be called rtc-lpc32xx.
 
+config RTC_DRV_LS2010
+	tristate "Linkedsemi LS2010 RTC"
+	depends on ARCH_LINKEDSEMI || COMPILE_TEST
+	depends on OF
+	depends on HAS_IOMEM
+	select MFD_SYSCON
+	help
+	  Say Y here to enable the RTC driver for the Linkedsemi LS2010
+	  SoC.  The RTC provides a calendar and a one-shot alarm.  On the
+	  LS2010 the 32 kHz source and its gate live in CPU0_SYS_CFG and
+	  are programmed by the bootloader; the driver enables the APB
+	  gate and verifies the source through the syscon phandle.
+
+	  This driver can also be built as a module. If so, the module
+	  will be called rtc-ls2010.
+
 config RTC_DRV_PM8XXX
 	tristate "Qualcomm PMIC8XXX RTC"
 	depends on MFD_PM8XXX || MFD_SPMI_PMIC || COMPILE_TEST
