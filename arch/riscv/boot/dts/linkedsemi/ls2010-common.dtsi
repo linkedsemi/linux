@@ -316,10 +316,19 @@
 		};
 
 		rtc0: rtc@42126000 {
-			compatible = "linkedsemi,ls-rtc";
+			compatible = "linkedsemi,ls2010-rtc", "linkedsemi,ls-rtc";
 			reg = <0x0 0x42126000 0x0 0x100>;
 			interrupts = <116 4>;
 			linkedsemi,syscfg = <&cpu0_sys>;
+			/*
+			 * Expected 32 kHz source.  The bootloader programs the
+			 * real source select (CPU0_SYS_CFG 0x0d8) and its gate
+			 * (0x0dc); the driver only cross-checks this value and
+			 * never writes the mux, because re-selecting it would
+			 * gate the clock and stop a running counter.
+			 */
+			linkedsemi,rtc-clk-src = <1>;
+			linkedsemi,cyc-1hz = <32768>;
 			status = "disabled";
 		};
 
