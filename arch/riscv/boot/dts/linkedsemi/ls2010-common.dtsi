@@ -315,6 +315,17 @@
 			reg = <0x0 0x60500000 0x0 0x1000>;
 		};
 
+		/*
+		 * LS2010 DWTRNG (design/reference: base 0x41112000,
+		 * TRNG interrupt 0x35).
+		 */
+		trng0: trng@41112000 {
+			compatible = "linkedsemi,ls-dwtrng";
+			reg = <0x0 0x41112000 0x0 0x1000>;
+			interrupts = <0x35 4>;
+			status = "disabled";
+		};
+
 		rtc0: rtc@42126000 {
 			compatible = "linkedsemi,ls2010-rtc", "linkedsemi,ls-rtc";
 			reg = <0x0 0x42126000 0x0 0x100>;
