@@ -998,7 +998,10 @@
 		fwqspi: spi@61000000 {
 			compatible = "linkedsemi,dwc-ssi-1.01a";
 			reg = <0x0 0x61000000 0x0 0x10000>;
-			interrupts = <58 4>;
+			/* TRM 3.1 "System Interrupt": fwspi 在 c908 侧是 44，
+			 * 58 是 e906 侧的编号，两者恒差 14。
+			 */
+			interrupts = <44 4>;
 			#address-cells = <1>;
 			#size-cells = <0>;
 			num-cs = <3>;
