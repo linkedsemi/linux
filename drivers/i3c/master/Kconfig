@@ -85,3 +85,15 @@ config RENESAS_I3C
 
 	  This driver can also be built as a module. If so, the module will be
 	  called renesas-i3c.
+
+config LINKEDSEMI_I3C_MASTER
+	tristate "Linkedsemi I3C master driver"
+	depends on HAS_IOMEM
+	depends on ARCH_LINKEDSEMI || COMPILE_TEST
+	help
+	  Support for the Linkedsemi I3C controller. The controller is
+	  attached over APB and exposes open-drain/push-pull timing
+	  registers, a control-word FIFO and four device/IBI slots.
+
+	  This driver can also be built as a module. If so, the module will
+	  be called linkedsemi-i3c-master.
