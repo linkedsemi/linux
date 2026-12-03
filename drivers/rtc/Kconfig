@@ -1821,7 +1821,7 @@ config RTC_DRV_LS2010
 	  gate and verifies the source through the syscon phandle.
 
 	  This driver can also be built as a module. If so, the module
-	  will be called rtc-ls2010.
+	  will be called linkedsemi-rtc.
 
 config RTC_DRV_PM8XXX
 	tristate "Qualcomm PMIC8XXX RTC"
