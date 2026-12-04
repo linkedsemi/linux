@@ -316,6 +316,20 @@
 		};
 
 		/*
+		 * Case-open (chassis intrusion) state, CMU910PIX UM 3.1.12.96
+		 * and 3.1.12.100: CPU1_SYS_CFG 0x17c bit1 enables the VBAT
+		 * input and bit0 clears the state; 0x18c bit0 reads it
+		 * (0 = triggered, 1 = cleared).  There is no C908 interrupt,
+		 * so the state is polled by userspace.
+		 */
+		caseopen: case-open {
+			compatible = "linkedsemi,ls2010-caseopen";
+			linkedsemi,syscfg = <&cpu1_sys>;
+			label = "hwmon_caseopen";
+			status = "disabled";
+		};
+
+		/*
 		 * LS2010 DWTRNG (design/reference: base 0x41112000,
 		 * TRNG interrupt 0x35).
 		 */

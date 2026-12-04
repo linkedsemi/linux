@@ -36,6 +36,7 @@
 &spi1 { status = "okay"; };
 &spi2 { status = "okay"; };
 &rtc0 { status = "okay"; };
+&caseopen { status = "okay"; };
 &i2c0 { status = "okay"; };
 &i2c1 { status = "okay"; };
 &i2c2 { status = "okay"; };

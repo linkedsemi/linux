@@ -454,6 +454,19 @@ config LINKEDSEMI_CAP
 	  To compile this driver as a module, choose M here: the
 	  module will be called linkedsemi-cap.
 
+config LINKEDSEMI_CASEOPEN
+	tristate "Linkedsemi LS2010 case-open (chassis intrusion) sensor"
+	depends on OF && HWMON
+	help
+	  Say yes here to build support for the Linkedsemi LS2010 case-open
+	  detector.  The VBAT-retained state lives in CPU1_SYS_CFG and is
+	  exposed through hwmon as intrusion1_input; writing the rearm file
+	  clears the latch.  The state is polled, as the SoC has no C908
+	  interrupt for it.
+
+	  To compile this driver as a module, choose M here: the
+	  module will be called linkedsemi-caseopen.
+
 config SENSORS_ATXP1
 	tristate "Attansic ATXP1 VID controller"
 	depends on I2C

@@ -1,0 +1,57 @@
+# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
+%YAML 1.2
+---
+$id: http://devicetree.org/schemas/hwmon/linkedsemi,ls2010-caseopen.yaml#
+$schema: http://devicetree.org/meta-schemas/core.yaml#
+
+title: Linkedsemi LS2010 case-open (chassis intrusion) detector
+
+maintainers:
+  - Linkedsemi Software <support@linkedsemi.com>
+
+description: |
+  The LS2010 keeps the case-open state in the VBAT-retained CPU1_SYS_CFG
+  block (base 0x60500000).  cpu1_dummy0 (0x17c) bit 1 enables the input and
+  bit 0 clears the state, while cpu1_rd_dummy0 (0x18c) bit 0 reads it
+  (0 = triggered, 1 = cleared).  The state survives a main-power loss and
+  can only be cleared through the clear bit.
+
+  There is no C908 interrupt for the detector, so userspace polls the state.
+  It is exposed through hwmon as intrusion1_input; writing the rearm
+  attribute clears the latch.
+
+properties:
+  compatible:
+    const: linkedsemi,ls2010-caseopen
+
+  linkedsemi,syscfg:
+    $ref: /schemas/types.yaml#/definitions/phandle
+    description: |
+      Phandle to the CPU1_SYS_CFG syscon (base 0x60500000).  The driver
+      accesses offset 0x17c (control) and 0x18c (state).
+
+  label:
+    description: |
+      hwmon label.  OpenBMC's dbus-sensors scans /sys/class/hwmon/*/label
+      for this string; use "hwmon_caseopen" to match the board
+      configuration.
+
+required:
+  - compatible
+  - linkedsemi,syscfg
+  - label
+
+additionalProperties: false
+
+examples:
+  - |
+    syscon: syscon@60500000 {
+        compatible = "syscon";
+        reg = <0x60500000 0x1000>;
+    };
+
+    case-open {
+        compatible = "linkedsemi,ls2010-caseopen";
+        linkedsemi,syscfg = <&syscon>;
+        label = "hwmon_caseopen";
+    };
