@@ -51,7 +51,7 @@ properties:
 
   linkedsemi,cyc-1hz:
     $ref: /schemas/types.yaml#/definitions/uint32
-    default: 32768
+    default: 32000
     minimum: 1
     maximum: 0x100000
     description: |
@@ -101,5 +101,5 @@ examples:
         reg = <0x42126000 0x100>;
         interrupts = <116 IRQ_TYPE_LEVEL_HIGH>;
         linkedsemi,syscfg = <&syscon>;
-        linkedsemi,cyc-1hz = <32768>;
+        linkedsemi,cyc-1hz = <32000>;
     };
