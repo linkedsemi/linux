@@ -66,7 +66,7 @@
 #define LS_RTC_CAL_MON			GENMASK(7, 4)
 #define LS_RTC_CAL_YEAR			GENMASK(15, 8)
 
-#define LS_RTC_DEFAULT_CYC_1HZ		32768
+#define LS_RTC_DEFAULT_CYC_1HZ		32000
 #define LS_RTC_MAX_CYC_1HZ		0x100000
 /*
  * The year field is only 8 bits and holds the year minus 2000, so the
@@ -454,8 +454,8 @@ static void ls_rtc_write_calib(struct ls_rtc *rtc, u32 cyc_1hz, u32 calib_cyc)
  * calib_cyc stretches one second of every minute by that many reference
  * cycles, so a single unit changes the average second length by
  * 1 / (60 * cyc_1hz), i.e. NSEC_PER_SEC / (60 * cyc_1hz) ppb.  For a
- * 32768 Hz reference that is roughly 508 ppb, so the 8 bit field covers
- * up to about +130 ppm on its own.
+ * 32000 Hz reference that is roughly 521 ppb, so the 8 bit field covers
+ * up to about +133 ppm on its own.
  *
  * calib_cyc can only lengthen a second, so a negative offset (the RTC
  * runs slow and its seconds must get shorter) is expressed by dropping

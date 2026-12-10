@@ -346,14 +346,15 @@
 			interrupts = <116 4>;
 			linkedsemi,syscfg = <&cpu0_sys>;
 			/*
-			 * Expected 32 kHz source.  The bootloader programs the
-			 * real source select (CPU0_SYS_CFG 0x0d8) and its gate
-			 * (0x0dc); the driver only cross-checks this value and
-			 * never writes the mux, because re-selecting it would
-			 * gate the clock and stop a running counter.
+			 * Expected 32 kHz (32000 Hz) source.  The bootloader
+			 * programs the real source select (CPU0_SYS_CFG 0x0d8)
+			 * and its gate (0x0dc); the driver only cross-checks
+			 * this value and never writes the mux, because
+			 * re-selecting it would gate the clock and stop a
+			 * running counter.
 			 */
 			linkedsemi,rtc-clk-src = <1>;
-			linkedsemi,cyc-1hz = <32768>;
+			linkedsemi,cyc-1hz = <32000>;
 			status = "disabled";
 		};
 
