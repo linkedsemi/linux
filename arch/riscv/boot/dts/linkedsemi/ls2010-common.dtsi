@@ -55,7 +55,7 @@
 	cpus: cpus {
 		#address-cells = <1>;
 		#size-cells = <0>;
-		timebase-frequency = <37037000>;
+		timebase-frequency = <400000000>;
 
 		c908_0: cpu@0 {
 			compatible = "thead,c908", "riscv";
