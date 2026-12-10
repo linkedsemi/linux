@@ -234,7 +234,7 @@
 			reg = <0x00 0x9600e000 0x0 0x1000>;
 			interrupts = <71 4>;
 			clock-frequency = <200000000>;
-			current-speed = <1152000>;
+			current-speed = <115200>;
 			reg-shift = <2>;
 			reg-io-width = <4>;
 			status = "disabled";
