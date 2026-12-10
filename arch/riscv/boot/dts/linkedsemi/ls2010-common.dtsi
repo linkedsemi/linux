@@ -233,7 +233,7 @@
 			compatible = "linkedsemi,dw-apb-uart","ns16550";
 			reg = <0x00 0x9600e000 0x0 0x1000>;
 			interrupts = <71 4>;
-			clock-frequency = <37037000>;
+			clock-frequency = <200000000>;
 			current-speed = <1152000>;
 			reg-shift = <2>;
 			reg-io-width = <4>;
