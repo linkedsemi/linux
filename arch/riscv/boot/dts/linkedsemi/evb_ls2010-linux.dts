@@ -69,8 +69,8 @@
 &i3c14 { status = "okay"; };
 &i3c15 { status = "okay"; };
 &sgmii0 { status = "okay"; };
-&xhci0 { status = "okay"; };
-&emmc { status = "okay"; };
+// &xhci0 { status = "okay"; };
+// &emmc { status = "okay"; };
 &adc0 { status = "okay"; };
 &adc1 { status = "okay"; };
 &adc2 { status = "okay"; };
