@@ -23,15 +23,11 @@ description: |
 
 properties:
   compatible:
-    oneOf:
-      - items:
-          - const: linkedsemi,ls2010-rtc
-          - const: linkedsemi,ls-rtc
-      - const: linkedsemi,ls-rtc
+    const: linkedsemi,ls-rtc
     description: |
-      The LS2010 specific compatible enables the CPU0_SYS_CFG RTC clock
-      gate.  The generic fallback is for an RTCV2 block whose reference
-      clock is already running.
+      The driver enables the LS2010 CPU0_SYS_CFG RTC clock gate when the
+      linkedsemi,syscfg property is present; without it the reference
+      clock is assumed to be already running.
 
   reg:
     maxItems: 1
@@ -97,7 +93,7 @@ examples:
     };
 
     rtc: rtc@42126000 {
-        compatible = "linkedsemi,ls2010-rtc", "linkedsemi,ls-rtc";
+        compatible = "linkedsemi,ls-rtc";
         reg = <0x42126000 0x100>;
         interrupts = <116 IRQ_TYPE_LEVEL_HIGH>;
         linkedsemi,syscfg = <&syscon>;
