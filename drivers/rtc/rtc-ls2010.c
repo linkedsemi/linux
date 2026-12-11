@@ -86,10 +86,6 @@
 #define LS2010_SYS_RTC_APB_CLK		0x188
 #define LS2010_SYS_RTC_APB_CLK_EN	BIT(18)
 
-struct ls_rtc_soc_data {
-	bool has_syscfg_clk;
-};
-
 struct ls_rtc {
 	struct device *dev;
 	void __iomem *base;
@@ -102,14 +98,6 @@ struct ls_rtc {
 	u32 cyc_1hz;
 	/* Protects CTRL and the shared TIME/CAL target against the IRQ. */
 	spinlock_t lock;
-};
-
-static const struct ls_rtc_soc_data ls2010_rtc_data = {
-	.has_syscfg_clk = true,
-};
-
-static const struct ls_rtc_soc_data ls_rtc_data = {
-	.has_syscfg_clk = false,
 };
 
 static u32 ls_rtc_encode_time(const struct rtc_time *tm)
@@ -615,10 +603,9 @@ static int ls2010_rtc_clk_init(struct ls_rtc *rtc)
 	struct regmap *syscfg;
 	int ret;
 
-	if (!of_property_read_bool(dev->of_node, "linkedsemi,syscfg")) {
-		dev_warn(dev, "no linkedsemi,syscfg, assuming the RTC clock is already enabled\n");
+	/* Without the syscfg phandle the clock is assumed to be running. */
+	if (!device_property_present(dev, "linkedsemi,syscfg"))
 		return 0;
-	}
 
 	syscfg = syscon_regmap_lookup_by_phandle(dev->of_node,
 						 "linkedsemi,syscfg");
@@ -639,7 +626,6 @@ static int ls2010_rtc_clk_init(struct ls_rtc *rtc)
 static int ls_rtc_probe(struct platform_device *pdev)
 {
 	struct device *dev = &pdev->dev;
-	const struct ls_rtc_soc_data *data;
 	struct rtc_device *rtc_dev;
 	/*
 	 * The 8 bit year field is 2000-based, so 1970..1999 are simply not
@@ -663,10 +649,6 @@ static int ls_rtc_probe(struct platform_device *pdev)
 	u32 cyc_1hz, calib_cyc, ctrl;
 	int irq, ret;
 
-	data = of_device_get_match_data(dev);
-	if (!data)
-		return -ENODEV;
-
 	rtc = devm_kzalloc(dev, sizeof(*rtc), GFP_KERNEL);
 	if (!rtc)
 		return -ENOMEM;
@@ -683,11 +665,9 @@ static int ls_rtc_probe(struct platform_device *pdev)
 	if (irq < 0)
 		return irq;
 
-	if (data->has_syscfg_clk) {
-		ret = ls2010_rtc_clk_init(rtc);
-		if (ret)
-			return ret;
-	}
+	ret = ls2010_rtc_clk_init(rtc);
+	if (ret)
+		return ret;
 
 	if (device_property_present(dev, "linkedsemi,cyc-1hz")) {
 		ret = device_property_read_u32(dev, "linkedsemi,cyc-1hz",
@@ -782,8 +762,7 @@ static void ls_rtc_remove(struct platform_device *pdev)
 }
 
 static const struct of_device_id ls_rtc_of_match[] = {
-	{ .compatible = "linkedsemi,ls2010-rtc", .data = &ls2010_rtc_data },
-	{ .compatible = "linkedsemi,ls-rtc", .data = &ls_rtc_data },
+	{ .compatible = "linkedsemi,ls-rtc" },
 	{ }
 };
 MODULE_DEVICE_TABLE(of, ls_rtc_of_match);
@@ -792,7 +771,7 @@ static struct platform_driver ls_rtc_driver = {
 	.probe = ls_rtc_probe,
 	.remove = ls_rtc_remove,
 	.driver = {
-		.name = "ls2010-rtc",
+		.name = "linkedsemi-rtc",
 		.of_match_table = ls_rtc_of_match,
 	},
 };
