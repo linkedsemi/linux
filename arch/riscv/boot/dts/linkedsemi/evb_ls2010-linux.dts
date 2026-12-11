@@ -11,7 +11,7 @@
 #include "ls2010-flash-layout.dtsi"
 
 / {
-	model = "LinkedSemi LS2010 EVB";
+	model = "Linkedsemi CMU910 EVB";
 
 	chosen {
 		//bootargs = "earlycon console=ttyS0,115200 norandmaps no4lvl loglevel=8 ignore_loglevel dyndbg=\"file drivers/usb/host/xhci* +p; file drivers/usb/core/hub.c +p; file drivers/net/ethernet/stmicro/stmmac* +p;\"";
