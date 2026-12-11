@@ -631,7 +631,7 @@ static int ls2010_otp_probe(struct platform_device *pdev)
 	ls2010_otp_dump_state(otp);
 
 	config.dev = dev;
-	config.name = "ls2010-otp";
+	config.name = "linkedsemi-otp";
 	config.owner = THIS_MODULE;
 	config.priv = otp;
 	config.size = otp->size;
@@ -649,7 +649,7 @@ static int ls2010_otp_probe(struct platform_device *pdev)
 
 	platform_set_drvdata(pdev, otp);
 
-	dev_info(dev, "LS2010 OTP2: %u bytes, %s%s\n", otp->size,
+	dev_info(dev, "OTP2: %u bytes, %s%s\n", otp->size,
 		 otp->read_only ? "read-only" : "writable range enabled",
 		 otp->strict_write ? "" : " (relaxed write)");
 
@@ -688,7 +688,7 @@ MODULE_DEVICE_TABLE(of, ls2010_otp_of_match);
 static struct platform_driver ls2010_otp_driver = {
 	.probe = ls2010_otp_probe,
 	.driver = {
-		.name = "ls2010-otp",
+		.name = "linkedsemi-otp",
 		.of_match_table = ls2010_otp_of_match,
 		.pm = &ls2010_otp_pm_ops,
 	},
