@@ -447,7 +447,7 @@ static int __init ls_mmbi_pcie_init(void)
 
 	ret = pci_epf_register_driver(&ls_mmbi_pcie_driver);
 	if (ret)
-		pr_err("failed to register LS2010 PCIe MMBI EPF driver: %d\n",
+		pr_err("failed to register Linkedsemi PCIe MMBI EPF driver: %d\n",
 		       ret);
 
 	return ret;
