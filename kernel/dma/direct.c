@@ -271,6 +271,17 @@ void *dma_direct_alloc(struct device *dev, size_t size,
 		if (force_dma_unencrypted(dev))
 			prot = pgprot_decrypted(prot);
 
+		/*
+		 * Zero the page through the cacheable linear alias *before*
+		 * the cache maintenance.  The alias created below is mapped
+		 * with PBMT=IO (non-cacheable); writing to it while a dirty
+		 * line of the same physical page is still pending wedges the
+		 * interconnect on this SoC (no error response, no panic).
+		 * Zeroing here and skipping the memset() on the remapped
+		 * alias keeps the non-cacheable alias read-only for the CPU.
+		 */
+		memset(page_address(page), 0, size);
+
 		/* remove any dirty cache lines on the kernel alias */
 		arch_dma_prep_coherent(page, size);
 
@@ -285,7 +296,9 @@ void *dma_direct_alloc(struct device *dev, size_t size,
 			goto out_leak_pages;
 	}
 
-	memset(ret, 0, size);
+	/* The remap branch already zeroed the page via the linear alias. */
+	if (!remap)
+		memset(ret, 0, size);
 
 	if (set_uncached) {
 		arch_dma_prep_coherent(page, size);
