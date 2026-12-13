@@ -38,7 +38,19 @@
 #define DWCMSHC_EMMC_CONTROL		0x2c
 #define DWCMSHC_CARD_IS_EMMC		BIT(0)
 #define DWCMSHC_ENHANCED_STROBE		BIT(8)
+#define DWCMSHC_EMMC_RST_N		BIT(2)
+#define DWCMSHC_EMMC_RST_N_OE		BIT(3)
 #define DWCMSHC_EMMC_ATCTRL		0x40
+/*
+ * Linkedsemi LS2010 vendor registers. They live in DWC MSHC vendor area 1,
+ * whose base is fixed at 0x500 on this SoC (SDK: DWC_MSHC_PTR_VENDOR1).
+ * MSHC_CTRL_R bit0 is CMD_CONFLICT_CHECK (reset value 1), EMMC_CTRL_R is
+ * EMMC_BOOT_CTRL in the DV: bit0 CARD_IS_EMMC (reset value 0), bit2
+ * EMMC_RST_N (reset value 1), bit3 EMMC_RST_N_OE (reset value 1).
+ */
+#define DWCMSHC_LS_MSHC_CTRL_R		0x508
+#define DWCMSHC_LS_CMD_CONFLICT_CHECK	BIT(0)
+#define DWCMSHC_LS_EMMC_CTRL_R		0x52C
 /* Tuning and auto-tuning fields in AT_CTRL_R control register */
 #define AT_CTRL_AT_EN			BIT(0) /* autotuning is enabled */
 #define AT_CTRL_CI_SEL			BIT(1) /* interval to drive center phase select */
@@ -217,6 +229,10 @@ struct rk35xx_priv {
 	u8 txclk_tapnum;
 };
 
+struct linkedsemi_priv {
+	bool vendor_init_done;
+};
+
 #define DWCMSHC_MAX_OTHER_CLKS 3
 
 struct dwcmshc_priv {
@@ -300,6 +316,70 @@ static void dwcmshc_reset(struct sdhci_host *host, u8 mask)
 	 */
 	if (mask & SDHCI_RESET_CMD)
 		sdhci_writel(host, SDHCI_INT_RESPONSE, SDHCI_INT_STATUS);
+}
+
+/*
+ * Restore the two Linkedsemi vendor settings that SDHCI_RESET_ALL wipes out.
+ * The SoC boot flow (E906 bootrom/Zephyr) configures them once and the SDK
+ * never issues SDHCI_RESET_ALL, while the Linux SDHCI core resets the whole
+ * controller from sdhci_read_caps(). Without these writes the controller
+ * rejects the first commands (CMD_CONFLICT_CHECK defaults to 1) and does not
+ * drive the card as eMMC (CARD_IS_EMMC defaults to 0).
+ */
+static void dwcmshc_ls_vendor_init(struct sdhci_host *host,
+				   struct dwcmshc_priv *dwc_priv)
+{
+	struct linkedsemi_priv *priv = dwc_priv->priv;
+	u16 mshc_ctrl, emmc_ctrl;
+
+	mshc_ctrl = sdhci_readw(host, DWCMSHC_LS_MSHC_CTRL_R);
+	sdhci_writew(host, mshc_ctrl & ~DWCMSHC_LS_CMD_CONFLICT_CHECK,
+		     DWCMSHC_LS_MSHC_CTRL_R);
+
+	/*
+	 * Keep EMMC_RST_N and EMMC_RST_N_OE asserted (deasserted reset) so
+	 * that the device is never held in reset even if a future reset
+	 * policy changes their value; 0xd is the value used by the SDK.
+	 */
+	emmc_ctrl = sdhci_readw(host, DWCMSHC_LS_EMMC_CTRL_R);
+	emmc_ctrl |= DWCMSHC_CARD_IS_EMMC | DWCMSHC_EMMC_RST_N |
+		     DWCMSHC_EMMC_RST_N_OE;
+	sdhci_writew(host, emmc_ctrl, DWCMSHC_LS_EMMC_CTRL_R);
+
+	if (!priv->vendor_init_done) {
+		priv->vendor_init_done = true;
+		dev_info(mmc_dev(host->mmc),
+			 "vendor init: MSHC_CTRL_R=0x%04x EMMC_CTRL_R=0x%04x\n",
+			 sdhci_readw(host, DWCMSHC_LS_MSHC_CTRL_R),
+			 sdhci_readw(host, DWCMSHC_LS_EMMC_CTRL_R));
+	}
+}
+
+static void dwcmshc_ls_sdhci_reset(struct sdhci_host *host, u8 mask)
+{
+	struct sdhci_pltfm_host *pltfm_host = sdhci_priv(host);
+	struct dwcmshc_priv *dwc_priv = sdhci_pltfm_priv(pltfm_host);
+
+	dwcmshc_reset(host, mask);
+
+	if (mask & SDHCI_RESET_ALL)
+		dwcmshc_ls_vendor_init(host, dwc_priv);
+}
+
+static int dwcmshc_ls_init(struct device *dev, struct sdhci_host *host,
+			   struct dwcmshc_priv *dwc_priv)
+{
+	struct linkedsemi_priv *priv;
+
+	priv = devm_kzalloc(dev, sizeof(*priv), GFP_KERNEL);
+	if (!priv)
+		return -ENOMEM;
+
+	dwc_priv->priv = priv;
+
+	dev_info(dev, "vendor area1 base 0x%x\n", dwc_priv->vendor_specific_area1);
+
+	return 0;
 }
 
 static unsigned int dwcmshc_get_max_clock(struct sdhci_host *host)
@@ -1130,6 +1210,16 @@ static const struct sdhci_ops sdhci_dwcmshc_ops = {
 	.irq			= dwcmshc_cqe_irq_handler,
 };
 
+static const struct sdhci_ops sdhci_dwcmshc_ls_ops = {
+	.set_clock		= sdhci_set_clock,
+	.set_bus_width		= sdhci_set_bus_width,
+	.set_uhs_signaling	= dwcmshc_set_uhs_signaling,
+	.get_max_clock		= dwcmshc_get_max_clock,
+	.reset			= dwcmshc_ls_sdhci_reset,
+	.adma_write_desc	= dwcmshc_adma_write_desc,
+	.irq			= dwcmshc_cqe_irq_handler,
+};
+
 #ifdef CONFIG_ACPI
 static void dwcmshc_bf3_hw_reset(struct sdhci_host *host)
 {
@@ -1200,6 +1290,15 @@ static const struct dwcmshc_pltfm_data sdhci_dwcmshc_pdata = {
 		.quirks = SDHCI_QUIRK_CAP_CLOCK_BASE_BROKEN,
 		.quirks2 = SDHCI_QUIRK2_PRESET_VALUE_BROKEN,
 	},
+};
+
+static const struct dwcmshc_pltfm_data sdhci_dwcmshc_ls_pdata = {
+	.pdata = {
+		.ops = &sdhci_dwcmshc_ls_ops,
+		.quirks = SDHCI_QUIRK_CAP_CLOCK_BASE_BROKEN,
+		.quirks2 = SDHCI_QUIRK2_PRESET_VALUE_BROKEN,
+	},
+	.init = dwcmshc_ls_init,
 };
 
 #ifdef CONFIG_ACPI
@@ -1349,7 +1448,7 @@ static const struct of_device_id sdhci_dwcmshc_dt_ids[] = {
 	},
 	{
 		.compatible = "linkedsemi,dwcmshc-sdhci",
-		.data = &sdhci_dwcmshc_pdata,
+		.data = &sdhci_dwcmshc_ls_pdata,
 	},
 	{
 		.compatible = "sophgo,cv1800b-dwcmshc",
