@@ -33,12 +33,13 @@
 		#size-cells = <2>;
 		ranges;
 
-		vga0: vga@d0000000 {
-			reg = <0x0 0xd0000000 0x0 0x1000000>;
+		vga0: vga@c0000000 {
+			reg = <0x0 0xc0000000 0x0 0x4000000>;
 			no-map;
 		};
-		vbios0: vbios@d1000000 {
-			reg = <0x0 0xd1000000 0x0 0x10000>;
+		gop0: gop@c4000000 {
+			/* e906 从 ITB 加载的 GOP option ROM，no-map 保留防止被复用 */
+			reg = <0x0 0xc4000000 0x0 0x10000>;
 			no-map;
 		};
 
@@ -880,135 +881,6 @@
 			reg = <0x0 0x90928000 0x0 0x1000>;
 		};
 
-		pcie0_ep: pcie-ep@90000000 {
-			#address-cells = <2>;
-			#size-cells = <2>;
-			ranges;
-			compatible = "linkedsemi,ls-pcie-ep","simple-mfd";
-			reg = <0x0 0x90000000 0x0 0x100000>,
-				<0x0 0x90100000 0x0 0x100000>,
-				<0x0 0x90300000 0x0 0x4000>,
-				<0x0 0x90380000 0x0 0x2000>,
-				<0x0 0x70000000 0x0 0x10000000>,
-				<0x0 0x96012000 0x0 0x1000>,
-				<0x0 0x94000000 0x0 0x100000>,
-				<0x0 0x90900000 0x0 0x10000>,
-				<0x0 0x6a8 0x0 0x480>,
-				<0x0 0xba0 0x0 0x6c>,
-				<0x0 0xc90 0x0 0x3c>,
-				<0x0 0xb0000018 0x0 0x8>,
-				<0x0 0xb0000038 0x0 0x8>,
-				<0x40000000 0x0 0x100 0x0>;
-			reg-names = "dbi","dbi2","atu","dma","addr_space","xhci_vhub",
-				"xhci_hc","vpn","pipe_cfg0","pipe_cfg1","pipe_cfg2",
-				"xhci_msi","vga_msi","xhci_hc_range";
-			memory-region = <&vga0>, <&vbios0>;
-			memory-region-names = "vga0", "vbios0";
-			interrupts = <198 4>,
-						<197 4>,
-						<196 4>,
-						<195 4>,
-						<194 4>,
-						<192 4>,
-						<191 4>;
-			interrupt-names = "dma","smlh_link","ip","radm_to","aux","msg","misc";
-			pipesys-cfg = <&pipe_syscon>;
-			max-functions = /bits/ 8 <8>;
-			num-lanes = <1>;
-			max-link-speed = <1>;
-			status = "disabled";
-			mctp_pcie0: mctp-pcie@0 {
-				compatible = "linkedsemi,ls-pcie-mctp";
-				reg = <0x0 0xbac 0x0 0x50>,
-					<0x0 0xb44 0x0 0x8>,
-					<0x0 0xbfc 0x0 0x10>;
-				reg-names = "rx", "tx","bdf";
-				interrupts = <193 4>;
-				status = "disabled";
-			};
-
-			/*
-			 * MMBI (Memory Mapped Bus Interface) endpoint
-			 * function configuration, consumed by the
-			 * linkedsemi-pcie-mmbi PCI endpoint function
-			 * (configfs name "ls_mmbi",
-			 * drivers/soc/linkedsemi/linkedsemi-pcie-mmbi.c).
-			 * The function maps the reserved-memory region as
-			 * BAR0 and the EPC page containing the doorbell
-			 * address as BAR1; this node describes the
-			 * host->BMC interrupt path: when the host writes
-			 * mmbi-intr-value to the mmbi-intr-addr doorbell
-			 * address, the SoC raises the local doorbell
-			 * interrupt declared below.  The driver publishes
-			 * the doorbell offset within its BAR1 page
-			 * (bmc_int_location = mmbi-intr-addr - BAR1 base)
-			 * and the write value (bmc_int_value) in the MMBI
-			 * descriptor; the doorbell behavior itself is a
-			 * SoC property.
-			 *
-			 *   - memory-region = no-map reserved-memory region
-			 *     backing BAR0 (no dynamic allocation).
-			 *   - interrupts = local doorbell interrupt; take
-			 *     the number from the SoC interrupt table.
-			 *   - mmbi-intr-addr = doorbell address; BAR1 maps
-			 *     the EPC page containing it.
-			 *   - mmbi-intr-value = value the host writes to
-			 *     the doorbell (bmc_int_value).
-			 *   - channel-size = per-channel space sizes (7
-			 *     entries), laid out back to back after the 256B
-			 *     descriptor; 0 means the channel is not used
-			 *     (only trailing zeros).
-			 *   - status = "disabled": board DTS overrides to
-			 *     "okay".
-			 */
-			ls_pcie_mmbi: mmbi@0 {
-				compatible = "linkedsemi,ls-pcie-mmbi";
-				memory-region = <&mmbi_mem0>;
-				/* FIXME: MMBI doorbell interrupt (SoC interrupt table) */
-				interrupts = <191 4>;
-				mmbi-intr-addr = <0xd2000010>;
-				mmbi-intr-value = <0x1>;
-				channel-size = <0x4000 0x0 0x0 0x0 0x0 0x0 0x0>;
-				status = "disabled";
-			};
-
-			/*
-			 * Software xHCI (virtual USB) engine platform device,
-			 * paired with the pci-epf-xhci "xhci_vhub" endpoint
-			 * function.  The register window is the EPC node's
-			 * "xhci_vhub" resource (virtual_usb0 @ 0x96012000, 4K,
-			 * LS2010PIX memory map), so this node intentionally
-			 * declares no reg: the driver maps the parent's window
-			 * through platform_get_resource_byname().  interrupts =
-			 * periph_virtual_usb0_intr (manual IRQ table; number
-			 * follows the first column used by all existing nodes).
-			 * Driver: drivers/usb/gadget/udc/pcie_vusb/linkedsemi-pcie-vusb.c
-			 */
-			ls_pcie_vusb: ls-pcie-vusb {
-				compatible = "linkedsemi,ls-pcie-vusb";
-				interrupts = <179 4>;
-				/* Disabled by default (Kconfig default off);
-				 * board dts overrides to "okay" to enable. */
-				status = "disabled";
-
-				/*
-				 * Virtual USB hub emulated on the software xHCI
-				 * engine above: presents a USB 2.0 hub (5
-				 * downstream ports) to the PCIe host and exposes
-				 * one UDC per port for BMC-side gadget drivers.
-				 * Child of ls-pcie-vusb on purpose: vhub probe
-				 * takes its engine from dev_get_drvdata(parent),
-				 * which the vusb driver sets before it populates
-				 * DT children (of_platform_populate).  No reg, no
-				 * interrupt: the hub rides the vusb DMA path.
-				 * Driver: drivers/usb/gadget/udc/vhub/vhub.c
-				 */
-				ls_pcie_vhub: ls-pcie-vhub {
-					compatible = "linkedsemi,ls-pcie-vhub";
-					status = "disabled";
-				};
-			};
-		};
 
 		fwqspi: spi@61000000 {
 			compatible = "linkedsemi,dwc-ssi-1.01a";
