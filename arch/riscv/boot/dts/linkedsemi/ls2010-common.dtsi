@@ -190,7 +190,7 @@
 	emmc_clk: emmc-clock {
 		compatible = "fixed-clock";
 		#clock-cells = <0>;
-		clock-frequency = <100000000>;
+		clock-frequency = <200000000>;
 	};
 
 	spi_clk: spi-clock {
@@ -831,17 +831,28 @@
 			bus-width = <8>;
 			non-removable;
 			cap-mmc-highspeed;
-			max-frequency = <52000000>;
-			/* Clear SDMA (22), ADMA2 (19), 64BIT (28), 64BIT_V4 (27):
-			 * the DWC MSHC probe hangs right after reading caps on this
-			 * SoC, PIO + 32-bit addressing avoids that path.
-			 * The 64-bit mask is <caps1 caps>, so the upper cell also
-			 * clears CAPS1.SDR104 (bit 1): SDR104/HS200 promotion is
-			 * unusable here because the RX tuning engine never locks
-			 * (no usable sampling clock tap at 50 MHz), and plain
-			 * high-speed SDR needs no tuning.
+			/* Every card clock comes from the PIPE_SYS divider
+			 * (200 MHz CPLL divided by the register value plus
+			 * one); the SDHCI divider is bypassed.  100 MHz is the
+			 * HS200 gear of the CMU910-HS200-DS7 reference, the
+			 * board runs it in 1.8 V signaling with the delay line
+			 * taps programmed by the host driver.
+			 */
+			max-frequency = <100000000>;
+			/* The two cells are the 64 bit property in big endian
+			 * order: the first one masks CAPABILITIES_1, the second
+			 * one masks CAPABILITIES.  Clearing SDMA (22), ADMA2
+			 * (19), 64BIT (28) and 64BIT_V4 (27) leaves the driver
+			 * on PIO: both the 64 bit DMA and the 32 bit ADMA2 path
+			 * hang this controller during probe.  Bit 1 of
+			 * CAPABILITIES_1 stays masked as before.
 			 */
 			sdhci-caps-mask = <0x00000002 0x18580000>;
+			/* PIPE_SYS holds the divider and the delay line that
+			 * generate the card clock (offset 0x80 tx divider,
+			 * 0x144/0x148 delay line, 200 MHz CPLL source).
+			 */
+			linkedsemi,pipe-sys = <&pipe_syscon>;
 			status = "disabled";
 		};
 

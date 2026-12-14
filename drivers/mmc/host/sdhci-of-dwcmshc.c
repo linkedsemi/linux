@@ -14,11 +14,14 @@
 #include <linux/dma-mapping.h>
 #include <linux/iopoll.h>
 #include <linux/kernel.h>
+#include <linux/mfd/syscon.h>
+#include <linux/mmc/mmc.h>
 #include <linux/module.h>
 #include <linux/of.h>
 #include <linux/platform_device.h>
 #include <linux/pm_domain.h>
 #include <linux/pm_runtime.h>
+#include <linux/regmap.h>
 #include <linux/reset.h>
 #include <linux/sizes.h>
 
@@ -51,6 +54,46 @@
 #define DWCMSHC_LS_MSHC_CTRL_R		0x508
 #define DWCMSHC_LS_CMD_CONFLICT_CHECK	BIT(0)
 #define DWCMSHC_LS_EMMC_CTRL_R		0x52C
+
+/*
+ * Linkedsemi LS2010 card clock generation.  The SDCLK pin is not driven by
+ * the SDHCI divider at all: every card clock comes from PIPE_SYS
+ *
+ *     PIPE_SYS+0x7c  clk_cclk_tx source select (2 = CPLL, 200 MHz here)
+ *     PIPE_SYS+0x80  clk_cclk_tx divider, base = 200 MHz / (val + 1), 10 bit
+ *     PIPE_SYS+0x94  clk_cclk_rx source select (2 = CPLL, 4 = pad sd_clk)
+ *     PIPE_SYS+0x98  clk_cclk_rx divider, rx clock = source / (val + 1)
+ *     PIPE_SYS+0x144 tx delay line control (bit 25 invert, bit 26 manual)
+ *     PIPE_SYS+0x148 tx/rx delay line taps
+ *
+ * FREQ_SEL in SDHCI CLOCK_CONTROL is ignored by this SoC: the measured
+ * throughput is identical for FREQ_SEL 0 and 1 at the same divider value,
+ * so SDCLK == base.  The driver therefore keeps host->max_clk equal to the
+ * base clock it programmed and lets the SDHCI core write FREQ_SEL 0.
+ *
+ * The delay line taps come from the CMU910-HS200-DS7 reference.  The inverted
+ * passthrough path is only used at identification and the lowest gears: on
+ * this board it delivers half the expected rate from 40 MHz on (16.7 MB/s
+ * instead of 30 MB/s), while the manual delay line with TX tap 54 stays error
+ * free at 40, 50, 66.7 and 100 MHz.
+ */
+#define DWCMSHC_LS_PIPE_TX_SRC		0x7c
+#define DWCMSHC_LS_PIPE_TX_SRC_MASK	0x1f
+#define DWCMSHC_LS_PIPE_TX_SRC_CPLL	2
+#define DWCMSHC_LS_PIPE_TX_DIV		0x80
+#define DWCMSHC_LS_PIPE_TX_DIV_MASK	0x3ff
+#define DWCMSHC_LS_PIPE_TX_GATE		0x84
+#define DWCMSHC_LS_PIPE_RX_SRC		0x94
+#define DWCMSHC_LS_PIPE_RX_DIV		0x98
+#define DWCMSHC_LS_PIPE_RX_GATE		0x9c
+#define DWCMSHC_LS_PIPE_TX_CFG		0x144
+#define DWCMSHC_LS_PIPE_TAP		0x148
+#define DWCMSHC_LS_PIPE_CTRL		0x14c
+#define DWCMSHC_LS_TAP_PRELOAD		0x00040080u
+#define DWCMSHC_LS_TX_SRC_HZ		200000000u
+#define DWCMSHC_LS_TX_DIV_MAX		0x3ffu
+#define DWCMSHC_LS_SETTLE_US		1100u
+#define DWCMSHC_LS_RELOAD		2
 /* Tuning and auto-tuning fields in AT_CTRL_R control register */
 #define AT_CTRL_AT_EN			BIT(0) /* autotuning is enabled */
 #define AT_CTRL_CI_SEL			BIT(1) /* interval to drive center phase select */
@@ -231,6 +274,8 @@ struct rk35xx_priv {
 
 struct linkedsemi_priv {
 	bool vendor_init_done;
+	struct regmap *pipe;
+	u32 tx_div;
 };
 
 #define DWCMSHC_MAX_OTHER_CLKS 3
@@ -366,6 +411,133 @@ static void dwcmshc_ls_sdhci_reset(struct sdhci_host *host, u8 mask)
 		dwcmshc_ls_vendor_init(host, dwc_priv);
 }
 
+/*
+ * Delay line and RX clock gear table.  The bound is the highest SDCLK the
+ * entry applies to; the last entry covers everything above.
+ */
+struct dwcmshc_ls_gear {
+	unsigned int max_hz;
+	u32 tx_cfg;
+	u32 tap;
+	u32 rx_src;
+	u32 rx_div;
+};
+
+static const struct dwcmshc_ls_gear dwcmshc_ls_gears[] = {
+	{  25000000u, 0x02000000u, 0x00000000u, 4u, 0u },
+	{  66666667u, 0x04000000u, 0x00020436u, 4u, 0u },
+	{ 200000000u, 0x04000000u, 0x00016c33u, 2u, 1u },
+};
+
+static const struct dwcmshc_ls_gear *dwcmshc_ls_gear(unsigned int hz)
+{
+	size_t i;
+
+	for (i = 0; i + 1 < ARRAY_SIZE(dwcmshc_ls_gears); i++)
+		if (hz <= dwcmshc_ls_gears[i].max_hz)
+			return &dwcmshc_ls_gears[i];
+
+	return &dwcmshc_ls_gears[ARRAY_SIZE(dwcmshc_ls_gears) - 1];
+}
+
+/*
+ * One complete delay line load: both clock gates off, the four clock source
+ * and divider registers, the preloaded tap value, then both gates on and the
+ * final tap value.  The preload marker forces the delay line to re-latch.
+ */
+static int dwcmshc_ls_load(struct sdhci_host *host, struct linkedsemi_priv *priv,
+			   u32 div, const struct dwcmshc_ls_gear *gear)
+{
+	struct device *dev = mmc_dev(host->mmc);
+	struct regmap *pipe = priv->pipe;
+	u32 val;
+	int ret = 0;
+
+	regmap_write(pipe, DWCMSHC_LS_PIPE_TX_GATE, 0);
+	regmap_write(pipe, DWCMSHC_LS_PIPE_RX_GATE, 0);
+	regmap_write(pipe, DWCMSHC_LS_PIPE_RX_DIV, gear->rx_div);
+	regmap_write(pipe, DWCMSHC_LS_PIPE_TX_DIV, div);
+	regmap_write(pipe, DWCMSHC_LS_PIPE_TX_CFG, gear->tx_cfg);
+	regmap_write(pipe, DWCMSHC_LS_PIPE_RX_SRC, gear->rx_src);
+	regmap_write(pipe, DWCMSHC_LS_PIPE_TAP, gear->tap | DWCMSHC_LS_TAP_PRELOAD);
+	regmap_write(pipe, DWCMSHC_LS_PIPE_TX_GATE, 1);
+	regmap_write(pipe, DWCMSHC_LS_PIPE_RX_GATE, 1);
+	regmap_write(pipe, DWCMSHC_LS_PIPE_TAP, gear->tap);
+	regmap_write(pipe, DWCMSHC_LS_PIPE_CTRL, 0);
+
+	if (regmap_read(pipe, DWCMSHC_LS_PIPE_TX_SRC, &val) ||
+	    (val & DWCMSHC_LS_PIPE_TX_SRC_MASK) != DWCMSHC_LS_PIPE_TX_SRC_CPLL)
+		ret = -EINVAL;
+	if (regmap_read(pipe, DWCMSHC_LS_PIPE_TX_DIV, &val) ||
+	    (val & DWCMSHC_LS_PIPE_TX_DIV_MASK) != div)
+		ret = -EINVAL;
+	if (regmap_read(pipe, DWCMSHC_LS_PIPE_TX_CFG, &val) || val != gear->tx_cfg)
+		ret = -EINVAL;
+	if (regmap_read(pipe, DWCMSHC_LS_PIPE_TAP, &val) || val != gear->tap)
+		ret = -EINVAL;
+	if (regmap_read(pipe, DWCMSHC_LS_PIPE_RX_SRC, &val) || val != gear->rx_src)
+		ret = -EINVAL;
+	if (regmap_read(pipe, DWCMSHC_LS_PIPE_RX_DIV, &val) || val != gear->rx_div)
+		ret = -EINVAL;
+	if (regmap_read(pipe, DWCMSHC_LS_PIPE_TX_GATE, &val) || val != 1u)
+		ret = -EINVAL;
+	if (regmap_read(pipe, DWCMSHC_LS_PIPE_RX_GATE, &val) || val != 1u)
+		ret = -EINVAL;
+
+	if (ret)
+		dev_warn(dev, "delay line load for %u Hz did not stick\n",
+			 DWCMSHC_LS_TX_SRC_HZ / (div + 1u));
+
+	return ret;
+}
+
+/*
+ * Program the card clock.  The divider is the one that gives the requested
+ * frequency directly (200 MHz / (val + 1)), and the whole reference load
+ * sequence runs twice because the first load of the delay line after the
+ * clock gates open can latch a stale phase.
+ */
+static void dwcmshc_ls_set_clock(struct sdhci_host *host, unsigned int clock)
+{
+	struct sdhci_pltfm_host *pltfm_host = sdhci_priv(host);
+	struct dwcmshc_priv *dwc_priv = sdhci_pltfm_priv(pltfm_host);
+	struct linkedsemi_priv *priv = dwc_priv->priv;
+	const struct dwcmshc_ls_gear *gear;
+	unsigned int div, base;
+	int i;
+
+	if (!priv || !priv->pipe || !clock) {
+		sdhci_set_clock(host, clock);
+		return;
+	}
+
+	div = DIV_ROUND_CLOSEST(DWCMSHC_LS_TX_SRC_HZ, clock);
+	div = clamp(div, 1u, DWCMSHC_LS_TX_DIV_MAX + 1u);
+	base = DWCMSHC_LS_TX_SRC_HZ / div;
+	gear = dwcmshc_ls_gear(base);
+
+	host->max_clk = base;
+	host->mmc->actual_clock = base;
+
+	for (i = 0; i < DWCMSHC_LS_RELOAD; i++) {
+		sdhci_writew(host, 0, SDHCI_CLOCK_CONTROL);
+		sdhci_writew(host, SDHCI_CLOCK_INT_EN | SDHCI_CLOCK_PLL_EN,
+			     SDHCI_CLOCK_CONTROL);
+		dwcmshc_ls_load(host, priv, div - 1u, gear);
+		sdhci_writew(host, SDHCI_CLOCK_INT_EN | SDHCI_CLOCK_CARD_EN |
+				    SDHCI_CLOCK_PLL_EN,
+			     SDHCI_CLOCK_CONTROL);
+		udelay(DWCMSHC_LS_SETTLE_US);
+	}
+
+	if (priv->tx_div != div - 1u) {
+		dev_info(mmc_dev(host->mmc),
+			 "sdclk %u Hz: base clock %u Hz (0x80=0x%x tap=0x%x)\n",
+			 clock, base, div - 1u, gear->tap);
+		priv->tx_div = div - 1u;
+	}
+}
+
 static int dwcmshc_ls_init(struct device *dev, struct sdhci_host *host,
 			   struct dwcmshc_priv *dwc_priv)
 {
@@ -377,9 +549,69 @@ static int dwcmshc_ls_init(struct device *dev, struct sdhci_host *host,
 
 	dwc_priv->priv = priv;
 
+	/*
+	 * The COM8 board has the eMMC I/O rail tied to 1.8 V (C295 removed), so
+	 * the card may be run in HS200 mode.  The host does not need a tuning
+	 * engine: the delay line taps are programmed by dwcmshc_ls_set_clock().
+	 */
+	host->mmc->caps2 |= MMC_CAP2_HS200_1_8V_SDR;
+
+	priv->pipe = syscon_regmap_lookup_by_phandle(dev->of_node,
+						     "linkedsemi,pipe-sys");
+	if (IS_ERR(priv->pipe)) {
+		dev_warn(dev, "no linkedsemi,pipe-sys, card clock is fixed\n");
+		priv->pipe = NULL;
+	}
+	if (!IS_ERR_OR_NULL(priv->pipe)) {
+		u32 src;
+
+		/*
+		 * The divider arithmetic assumes the 200 MHz CPLL source;
+		 * a different source select invalidates it, so tell the user.
+		 */
+		if (!regmap_read(priv->pipe, DWCMSHC_LS_PIPE_TX_SRC, &src) &&
+		    (src & DWCMSHC_LS_PIPE_TX_SRC_MASK) !=
+			    DWCMSHC_LS_PIPE_TX_SRC_CPLL)
+			dev_warn(dev, "cclk_tx source is %u, expected %u\n",
+				 src & DWCMSHC_LS_PIPE_TX_SRC_MASK,
+				 DWCMSHC_LS_PIPE_TX_SRC_CPLL);
+	}
+
 	dev_info(dev, "vendor area1 base 0x%x\n", dwc_priv->vendor_specific_area1);
 
 	return 0;
+}
+
+/*
+ * sdhci_setup_host() clamps f_max down to the clock that sdhci_get_max_clock()
+ * reports, which is the divider left over from the vendor init.  Restore the
+ * device tree ceiling so that the core asks for the transfer rate once the
+ * card has been identified; dwcmshc_ls_set_clock() then programs it.
+ */
+static void dwcmshc_ls_postinit(struct sdhci_host *host,
+				struct dwcmshc_priv *dwc_priv)
+{
+	struct linkedsemi_priv *priv = dwc_priv->priv;
+	struct device *dev = mmc_dev(host->mmc);
+	u32 max_hz;
+
+	if (!priv->pipe)
+		return;
+
+	if (device_property_read_u32(dev, "max-frequency", &max_hz)) {
+		dev_warn(dev, "no max-frequency, keeping %u Hz\n",
+			 host->mmc->f_max);
+		return;
+	}
+
+	dev_info(dev, "caps 0x%08x caps1 0x%08x flags 0x%x version %u\n",
+		 host->caps, host->caps1, host->flags, host->version);
+
+	if (max_hz > host->mmc->f_max) {
+		host->mmc->f_max = max_hz;
+		dev_info(dev, "max sdclk %u Hz, identify base %u Hz\n",
+			 max_hz, host->max_clk);
+	}
 }
 
 static unsigned int dwcmshc_get_max_clock(struct sdhci_host *host)
@@ -536,6 +768,36 @@ static void dwcmshc_set_uhs_signaling(struct sdhci_host *host,
 	if (priv->flags & FLAG_IO_FIXED_1V8)
 		ctrl_2 |= SDHCI_CTRL_VDD_180;
 	sdhci_writew(host, ctrl_2, SDHCI_HOST_CONTROL2);
+}
+
+/*
+ * HS200 needs the 1.8 V signaling bit and the fixed sampling clock select
+ * that the reference sets with HOST_CTRL2 = 0x100B.  The UHS mode field is
+ * filled in by dwcmshc_set_uhs_signaling().
+ */
+static void dwcmshc_ls_set_uhs_signaling(struct sdhci_host *host,
+					 unsigned int timing)
+{
+	u16 ctrl_2;
+
+	dwcmshc_set_uhs_signaling(host, timing);
+
+	if (timing == MMC_TIMING_MMC_HS200) {
+		ctrl_2 = sdhci_readw(host, SDHCI_HOST_CONTROL2);
+		ctrl_2 |= SDHCI_CTRL_VDD_180 | BIT(12);
+		sdhci_writew(host, ctrl_2, SDHCI_HOST_CONTROL2);
+	}
+}
+
+/*
+ * The delay line taps are fixed by the gear table, so there is no window to
+ * search: send the tuning block once and let the controller check that the
+ * sampled pattern matches, exactly like the reference does with CMD21.
+ */
+static int dwcmshc_ls_platform_execute_tuning(struct sdhci_host *host,
+					      u32 opcode)
+{
+	return mmc_send_tuning(host->mmc, opcode, NULL);
 }
 
 static void th1520_set_uhs_signaling(struct sdhci_host *host,
@@ -1211,13 +1473,14 @@ static const struct sdhci_ops sdhci_dwcmshc_ops = {
 };
 
 static const struct sdhci_ops sdhci_dwcmshc_ls_ops = {
-	.set_clock		= sdhci_set_clock,
+	.set_clock		= dwcmshc_ls_set_clock,
 	.set_bus_width		= sdhci_set_bus_width,
-	.set_uhs_signaling	= dwcmshc_set_uhs_signaling,
+	.set_uhs_signaling	= dwcmshc_ls_set_uhs_signaling,
 	.get_max_clock		= dwcmshc_get_max_clock,
 	.reset			= dwcmshc_ls_sdhci_reset,
 	.adma_write_desc	= dwcmshc_adma_write_desc,
 	.irq			= dwcmshc_cqe_irq_handler,
+	.platform_execute_tuning = dwcmshc_ls_platform_execute_tuning,
 };
 
 #ifdef CONFIG_ACPI
@@ -1299,6 +1562,7 @@ static const struct dwcmshc_pltfm_data sdhci_dwcmshc_ls_pdata = {
 		.quirks2 = SDHCI_QUIRK2_PRESET_VALUE_BROKEN,
 	},
 	.init = dwcmshc_ls_init,
+	.postinit = dwcmshc_ls_postinit,
 };
 
 #ifdef CONFIG_ACPI
