@@ -25,7 +25,10 @@
 
 	memory@c0000000 {
 		device_type = "memory";
-		reg = <0x0 0xc0000000 0x0 0x80000000>;
+		/* 2 GiB of DDR at 0xc0000000 with the last 1 MiB left out,
+		 * matching the U-Boot memory node.
+		 */
+		reg = <0x0 0xc0000000 0x0 0x7ff00000>;
 	};
 
 	reserved_memory: reserved-memory {
@@ -843,40 +846,43 @@
 			interrupts = <13 4>;
 			interrupt-names = "macirq";
 			phy-mode = "sgmii";
-			rx-fifo-depth = <2048>;
-			tx-fifo-depth = <2048>;
-			snps,ps-speed = <1000>;
-			snps,tso;
-			snps,txpbl = <16>;
-			snps,rxpbl = <16>;
-			status = "disabled";
+			phy-handle = <&sgmii0_phy7>;
+			max-speed = <1000>;
+			snps,clk-csr = <4>;
+			rx-fifo-depth = <4096>;
+			tx-fifo-depth = <4096>;
+			snps,txpbl = <32>;
+			snps,rxpbl = <32>;
+			status = "okay";
 
-			snps,mtl-rx-config = <&mtl_rx_setup_1>;
-			snps,mtl-tx-config = <&mtl_tx_setup_1>;
-			snps,axi-config = <&stmmac_axi_config_0>;
-			stmmac_axi_config_0: stmmac-axi-config {
+			snps,mtl-rx-config = <&mtl_rx_setup_sgmii0>;
+			snps,mtl-tx-config = <&mtl_tx_setup_sgmii0>;
+			snps,axi-config = <&stmmac_axi_config_sgmii0>;
+			stmmac_axi_config_sgmii0: stmmac-axi-config {
 				snps,wr_osr_lmt = <0x7>;
 				snps,rd_osr_lmt = <0x7>;
-				snps,blen = <0 0 0 0 16 8 4>;
+				snps,blen = <32 16 8 4 0 0 0>;
 			};
-			mtl_rx_setup_1: rx-queues-config {
-				snps,rx-queues-to-use = <4>;
+			mtl_rx_setup_sgmii0: rx-queues-config {
+				snps,rx-queues-to-use = <1>;
 				queue0 {};
-				queue1 {};
-				queue2 {};
-				queue3 {};
 			};
 
-			mtl_tx_setup_1: tx-queues-config {
-				snps,tx-queues-to-use = <4>;
+			mtl_tx_setup_sgmii0: tx-queues-config {
+				snps,tx-queues-to-use = <1>;
 				queue0 {};
-				queue1 {};
-				queue2 {};
-				queue3 {};
 			};
-			fixed-link {
-				speed = <1000>;
-				full-duplex;
+
+			sgmii0_mdio: mdio {
+				compatible = "snps,dwmac-mdio";
+				#address-cells = <1>;
+				#size-cells = <0>;
+
+				sgmii0_phy7: ethernet-phy@7 {
+					compatible = "ethernet-phy-id001c.c916",
+						     "ethernet-phy-ieee802.3-c22";
+					reg = <0x7>;
+				};
 			};
 		};
 
@@ -885,6 +891,52 @@
 			reg = <0x0 0x94000000 0x0 0x10000>;
 			interrupts = <65 4>;
 			status = "disabled";
+		};
+
+		mac0: ethernet@95000000 {
+			compatible = "linkedsemi,dwmac-5.20";
+			reg = <0x0 0x95000000 0x0 0x4000>;
+			interrupts = <101 4>;
+			interrupt-names = "macirq";
+			phy-mode = "rgmii-id";
+			phy-handle = <&mac0_phy0>;
+			max-speed = <1000>;
+			snps,clk-csr = <6>;
+			rx-fifo-depth = <4096>;
+			tx-fifo-depth = <4096>;
+			snps,txpbl = <32>;
+			snps,rxpbl = <32>;
+			status = "disabled";
+
+			snps,mtl-rx-config = <&mtl_rx_setup_mac0>;
+			snps,mtl-tx-config = <&mtl_tx_setup_mac0>;
+			snps,axi-config = <&stmmac_axi_config_mac0>;
+			stmmac_axi_config_mac0: stmmac-axi-config {
+				snps,wr_osr_lmt = <0x7>;
+				snps,rd_osr_lmt = <0x7>;
+				snps,blen = <32 16 8 4 0 0 0>;
+			};
+			mtl_rx_setup_mac0: rx-queues-config {
+				snps,rx-queues-to-use = <1>;
+				queue0 {};
+			};
+
+			mtl_tx_setup_mac0: tx-queues-config {
+				snps,tx-queues-to-use = <1>;
+				queue0 {};
+			};
+
+			mac0_mdio: mdio {
+				compatible = "snps,dwmac-mdio";
+				#address-cells = <1>;
+				#size-cells = <0>;
+
+				mac0_phy0: ethernet-phy@6 {
+					compatible = "ethernet-phy-id001c.c916",
+						     "ethernet-phy-ieee802.3-c22";
+					reg = <0x6>;
+				};
+			};
 		};
 
 		pipe_syscon: syscon@90928000 {

@@ -14,8 +14,7 @@
 	model = "LinkedSemi LS2010 EVB";
 
 	chosen {
-		//bootargs = "earlycon console=ttyS0,115200 norandmaps no4lvl loglevel=8 ignore_loglevel dyndbg=\"file drivers/usb/host/xhci* +p; file drivers/usb/core/hub.c +p; file drivers/net/ethernet/stmicro/stmmac* +p;\"";
-		bootargs = "earlycon console=ttyS0,115200 norandmaps no4lvl loglevel=8 ignore_loglevel ";
+		bootargs = "earlycon console=ttyS0,115200 norandmaps no4lvl loglevel=8";
 		stdout-path = &uart12;
 	};
 };
@@ -62,6 +61,7 @@
 
 /* I3C0: L0/L1 (HVI3C, 3.3V) loopback target */
 &sgmii0 { status = "okay"; };
+&mac0 { status = "okay"; };
 // &xhci0 { status = "okay"; };
 // &emmc { status = "okay"; };
 &adc0 { status = "okay"; };
