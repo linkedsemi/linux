@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: GPL-2.0-only
+
+comment "LinkedSemi media platform drivers"
+
+config VIDEO_LINKEDSEMI
+	tristate "LinkedSemi CMU910 Video Engine driver"
+	depends on V4L_PLATFORM_DRIVERS
+	depends on VIDEO_DEV
+	select VIDEOBUF2_DMA_CONTIG
+	help
+	  Support for the Video Engine (VE) embedded in the LinkedSemi CMU910
+	  SoCs. The VE can capture and compress video data from digital or
+	  analog sources.
