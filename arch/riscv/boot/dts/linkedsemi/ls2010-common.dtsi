@@ -840,14 +840,16 @@
 			 */
 			max-frequency = <100000000>;
 			/* The two cells are the 64 bit property in big endian
-			 * order: the first one masks CAPABILITIES_1, the second
-			 * one masks CAPABILITIES.  Clearing SDMA (22), ADMA2
-			 * (19), 64BIT (28) and 64BIT_V4 (27) leaves the driver
-			 * on PIO: both the 64 bit DMA and the 32 bit ADMA2 path
-			 * hang this controller during probe.  Bit 1 of
-			 * CAPABILITIES_1 stays masked as before.
+			 * order: the low cell masks CAPABILITIES, the high cell
+			 * masks CAPABILITIES_1.  SDMA (22), ADMA1 (20), the
+			 * 64 bit modes (28, 27) and CAPABILITIES_1 bit 1
+			 * (SDR104) stay masked, ADMA2 (19) is left enabled:
+			 * the host reports only a 10 MHz base clock and every
+			 * card clock comes from the PIPE_SYS divider, so the
+			 * 64 bit paths buy nothing.  ADMA2 with 32 bit
+			 * descriptors reaches 82 MB/s at HS200.
 			 */
-			sdhci-caps-mask = <0x00000002 0x18580000>;
+			sdhci-caps-mask = <0x00000002 0x18500000>;
 			/* PIPE_SYS holds the divider and the delay line that
 			 * generate the card clock (offset 0x80 tx divider,
 			 * 0x144/0x148 delay line, 200 MHz CPLL source).
