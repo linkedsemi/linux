@@ -187,11 +187,6 @@
 		};
 	};
 
-	emmc_clk: emmc-clock {
-		compatible = "fixed-clock";
-		#clock-cells = <0>;
-		clock-frequency = <200000000>;
-	};
 
 	spi_clk: spi-clock {
 		compatible = "fixed-clock";
@@ -826,19 +821,29 @@
 			/* reg window is 16 KiB (0x92000000-0x92003FFF) per LS2010PIX User Manual V0.3, Section 3.1.2 System Address map */
 			reg = <0x00 0x92000000 0x0 0x4000>;
 			interrupts = <60 4>;
-			clocks = <&emmc_clk>;
-			clock-names = "core";
+			clocks = <&clk_pipe LS2010_CLK_PIPE_EMMC_AXI>,
+				 <&clk_pipe LS2010_CLK_PIPE_EMMC_AHB>,
+				 <&clk_pipe LS2010_CLK_PIPE_EMMC_CORE>,
+				 <&clk_pipe LS2010_CLK_PIPE_EMMC_TM>,
+				 <&clk_pipe LS2010_CLK_PIPE_EMMC_CCLK_TX>,
+				 <&clk_pipe LS2010_CLK_PIPE_EMMC_CCLK_RX>,
+				 <&clk_xtal_25m>;
+			clock-names = "axi", "ahb", "core", "tm", "tx", "rx", "xtal25";
+			resets = <&rst_pipe 23>, <&rst_pipe 24>,
+				 <&rst_pipe 10>, <&rst_pipe 11>,
+				 <&rst_pipe 12>, <&rst_pipe 13>;
+			reset-names = "axi", "ahb", "core", "tx", "tm", "rx";
+			pinctrl-names = "default";
+			pinctrl-0 = <&emmc_default>, <&emmc_rst_default>;
 			bus-width = <8>;
 			non-removable;
 			cap-mmc-highspeed;
 			/* Every card clock comes from the PIPE_SYS divider
 			 * (200 MHz CPLL divided by the register value plus
-			 * one); the SDHCI divider is bypassed.  100 MHz is the
-			 * HS200 gear of the CMU910-HS200-DS7 reference, the
-			 * board runs it in 1.8 V signaling with the delay line
-			 * taps programmed by the host driver.
+			 * one); the SDHCI divider is bypassed.  The ceiling is
+			 * the 52 MHz eMMC high-speed SDR rate, with no HS200.
 			 */
-			max-frequency = <100000000>;
+			max-frequency = <52000000>;
 			/* The two cells are the 64 bit property in big endian
 			 * order: the low cell masks CAPABILITIES, the high cell
 			 * masks CAPABILITIES_1.  SDMA (22), ADMA1 (20), the
@@ -847,7 +852,7 @@
 			 * the host reports only a 10 MHz base clock and every
 			 * card clock comes from the PIPE_SYS divider, so the
 			 * 64 bit paths buy nothing.  ADMA2 with 32 bit
-			 * descriptors reaches 82 MB/s at HS200.
+			 * descriptors stays enabled.
 			 */
 			sdhci-caps-mask = <0x00000002 0x18500000>;
 			/* PIPE_SYS holds the divider and the delay line that

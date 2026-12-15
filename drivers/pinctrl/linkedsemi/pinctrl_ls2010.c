@@ -2932,6 +2932,7 @@ static int ls_pinconf_set_one(struct ls_pinctrl *priv, struct device *dev,
 			writel(val & ~BIT(pad->bit), reg);
 		break;
 	case PIN_CONFIG_INPUT_SCHMITT:
+	case PIN_CONFIG_INPUT_SCHMITT_ENABLE:
 		if (pad->pad_type == LS_PAD_IO10)
 			return -ENOTSUPP;
 		reg = priv->base + LS_PAD_REG(0x280, pad->pad_group);
@@ -3016,6 +3017,7 @@ static int ls_pinconf_get(struct pinctrl_dev *pctldev, unsigned int pin,
 		arg = (val & BIT(pad->bit)) ? 1 : 0;
 		break;
 	case PIN_CONFIG_INPUT_SCHMITT:
+	case PIN_CONFIG_INPUT_SCHMITT_ENABLE:
 		if (pad->pad_type == LS_PAD_IO10)
 			return -ENOTSUPP;
 		val = readl(priv->base +

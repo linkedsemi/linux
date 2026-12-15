@@ -423,6 +423,14 @@
 					 "emmc_dat4", "emmc_dat5",
 					 "emmc_dat6", "emmc_dat7",
 					 "emmc_cdn";
+				drive-strength = <7>;
+				slew-rate = <1>;
+				input-schmitt-disable;
+			};
+
+			emmc_rst_default: emmc-rst-default-state {
+				function = "emmc";
+				groups = "emmc_rst_n";
 			};
 
 			/* ============================================================

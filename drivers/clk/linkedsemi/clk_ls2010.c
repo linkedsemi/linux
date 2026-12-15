@@ -678,7 +678,6 @@ struct ls2010_clk_reg_map {
 	void __iomem *base;
 };
 
-#define LS2010_REGMAP_EMMC_TX	BIT(0)
 
 #define _MDGR(_m, _mw, _d, _dw, _g, _r) \
 	{ .mux_off = (_m), .mux_width = (_mw), \
@@ -851,8 +850,7 @@ static const struct ls2010_clk_reg_map ls2010_pipe_reg_map[] = {
 	[11] = _MDGR(0xd8, 7, 0xdc, 6, 0xe0, 18),
 
 	[12] = _MDGR(0x94, 7, 0x98, 10, 0x9c, 13),
-	[13] = _MDGR_F(0x7c, 5, 0x80, 10, 0x84, 11,
-		       LS2010_REGMAP_EMMC_TX),
+	[13] = _MDGR(0x7c, 5, 0x80, 10, 0x84, 11),
 	[14] = _MDGR(0x70, 7, 0x74, 2, 0x78, 10),
 	[15] = _MDGR(0x88, 7, 0x8c, 8, 0x90, 12),
 	[16] = _MCG(0x08, 9, 0x10, 1),
@@ -1037,106 +1035,6 @@ static const struct clk_ops ls2010_div_ops = {
 	.set_rate = ls2010_div_set_rate,
 };
 
-#define LS2010_EMMC_TX_SW2_BOOT		BIT(0)
-#define LS2010_EMMC_TX_SW2_HS200	BIT(1)
-#define LS2010_EMMC_TX_DIV_BOOT		0x40
-#define LS2010_EMMC_TX_DIV_HS200	0x0
-#define LS2010_EMMC_TX_375K		375000UL
-#define LS2010_EMMC_TX_HS200_THRESH	25000000UL
-#define LS2010_EMMC_MAX_CLOCK		200000000UL
-#define LS2010_EMMC_TX_XTAL_HZ		25000000UL
-#define LS2010_EMMC_TX_CG0_OFF		0x84
-#define LS2010_EMMC_RX_CG0_OFF		0x9c
-#define LS2010_EMMC_CG_EN		BIT(0)
-#define LS2010_EMMC_TX_REG0		0x144
-#define LS2010_EMMC_TX_CLK_INV_SEL	BIT(25)
-
-static unsigned long ls2010_emmc_cclk_tx_recalc_rate(struct clk_hw *hw,
-						     unsigned long parent_rate)
-{
-	struct ls2010_div_hw *div = to_ls2010_div_hw(hw);
-	u32 sw2 = readl(div->base + div->mux_off) &
-		  GENMASK(div->mux_width - 1, 0);
-	u32 val = readl(div->base + div->div_off);
-	u32 divider = (val & GENMASK(div->width - 1, 0)) + 1;
-
-	switch (sw2) {
-	case LS2010_EMMC_TX_SW2_BOOT:
-
-		if (divider == 65)
-			return LS2010_EMMC_TX_375K;
-		return LS2010_EMMC_TX_XTAL_HZ / divider;
-	case LS2010_EMMC_TX_SW2_HS200:
-		return LS2010_EMMC_MAX_CLOCK / divider;
-	default:
-
-		return parent_rate / divider;
-	}
-}
-
-static long ls2010_emmc_cclk_tx_round_rate(struct clk_hw *hw,
-					   unsigned long rate,
-					   unsigned long *parent_rate)
-{
-
-	if (rate < LS2010_EMMC_TX_HS200_THRESH)
-		return LS2010_EMMC_TX_375K;
-	return LS2010_EMMC_MAX_CLOCK;
-}
-
-static int ls2010_emmc_cclk_tx_set_rate(struct clk_hw *hw, unsigned long rate,
-					unsigned long parent_rate)
-{
-	struct ls2010_div_hw *div = to_ls2010_div_hw(hw);
-	unsigned long flags;
-	bool hs200 = rate >= LS2010_EMMC_TX_HS200_THRESH;
-	u32 reg;
-
-	spin_lock_irqsave(div->lock, flags);
-
-	reg = readl(div->base + LS2010_EMMC_TX_CG0_OFF);
-	reg &= ~LS2010_EMMC_CG_EN;
-	writel(reg, div->base + LS2010_EMMC_TX_CG0_OFF);
-
-	reg = readl(div->base + LS2010_EMMC_RX_CG0_OFF);
-	reg &= ~LS2010_EMMC_CG_EN;
-	writel(reg, div->base + LS2010_EMMC_RX_CG0_OFF);
-
-	reg = readl(div->base + div->mux_off);
-	reg &= ~GENMASK(div->mux_width - 1, 0);
-	reg |= hs200 ? LS2010_EMMC_TX_SW2_HS200 : LS2010_EMMC_TX_SW2_BOOT;
-	writel(reg, div->base + div->mux_off);
-
-	reg = readl(div->base + div->div_off);
-	reg &= ~GENMASK(div->width - 1, 0);
-	reg |= hs200 ? LS2010_EMMC_TX_DIV_HS200 : LS2010_EMMC_TX_DIV_BOOT;
-	writel(reg, div->base + div->div_off);
-
-	reg = readl(div->base + LS2010_EMMC_TX_REG0);
-	if (hs200)
-		reg &= ~LS2010_EMMC_TX_CLK_INV_SEL;
-	else
-		reg |= LS2010_EMMC_TX_CLK_INV_SEL;
-	writel(reg, div->base + LS2010_EMMC_TX_REG0);
-
-	reg = readl(div->base + LS2010_EMMC_TX_CG0_OFF);
-	reg |= LS2010_EMMC_CG_EN;
-	writel(reg, div->base + LS2010_EMMC_TX_CG0_OFF);
-
-	reg = readl(div->base + LS2010_EMMC_RX_CG0_OFF);
-	reg |= LS2010_EMMC_CG_EN;
-	writel(reg, div->base + LS2010_EMMC_RX_CG0_OFF);
-
-	spin_unlock_irqrestore(div->lock, flags);
-
-	return 0;
-}
-
-static const struct clk_ops ls2010_emmc_cclk_tx_ops = {
-	.recalc_rate = ls2010_emmc_cclk_tx_recalc_rate,
-	.round_rate = ls2010_emmc_cclk_tx_round_rate,
-	.set_rate = ls2010_emmc_cclk_tx_set_rate,
-};
 
 static int ls2010_div_register(struct device *dev, const char *name,
 			       const char *parent_name,
@@ -1144,7 +1042,6 @@ static int ls2010_div_register(struct device *dev, const char *name,
 			       struct ls2010_clk_ctrl *ctrl,
 			       struct clk_hw **hw_out)
 {
-	const struct clk_ops *ops = &ls2010_div_ops;
 	struct ls2010_div_hw *div;
 
 	div = devm_kzalloc(dev, sizeof(*div), GFP_KERNEL);
@@ -1158,9 +1055,7 @@ static int ls2010_div_register(struct device *dev, const char *name,
 	div->shift = rmap->div_shift;
 	div->mux_off = rmap->mux_off;
 	div->mux_width = rmap->mux_width;
-	if (rmap->flags & LS2010_REGMAP_EMMC_TX)
-		ops = &ls2010_emmc_cclk_tx_ops;
-	div->hw.init = CLK_HW_INIT(name, parent_name, ops,
+	div->hw.init = CLK_HW_INIT(name, parent_name, &ls2010_div_ops,
 				   CLK_SET_RATE_PARENT);
 
 	*hw_out = &div->hw;
@@ -1461,6 +1356,14 @@ static int ls2010_mux_register(struct device *dev, const char *name,
 		return ret;
 
 	ls2010_register_clkdev(dev, *hw_out, name);
+	if (!strcmp(name, "emmc_cclk_rx_clk_mux"))
+		ls2010_register_clkdev(dev, *hw_out, "emmc_rx_mux");
+	else if (!strcmp(name, "emmc_cclk_tx_clk_mux"))
+		ls2010_register_clkdev(dev, *hw_out, "emmc_tx_mux");
+	else if (!strcmp(name, "emmc_core_clk_mux"))
+		ls2010_register_clkdev(dev, *hw_out, "emmc_core_mux");
+	else if (!strcmp(name, "emmc_tm_clk_mux"))
+		ls2010_register_clkdev(dev, *hw_out, "emmc_tm_mux");
 
 	return 0;
 }
@@ -2250,178 +2153,6 @@ static void ls2010_register_pll_outputs(struct device *dev)
 	}
 }
 
-#define LS2010_EMMC_CORE_MUX_OFF	0x70
-#define LS2010_EMMC_CORE_MUX_MASK	GENMASK(6, 0)
-#define LS2010_EMMC_CORE_MUX_IDX	2
-#define LS2010_EMMC_CORE_DIV_OFF	0x74
-#define LS2010_EMMC_CORE_DIV_MASK	GENMASK(1, 0)
-#define LS2010_EMMC_CORE_DIV_VAL	0
-#define LS2010_EMMC_TM_MUX_OFF		0x88
-#define LS2010_EMMC_TM_MUX_MASK		GENMASK(6, 0)
-#define LS2010_EMMC_TM_MUX_IDX		2
-#define LS2010_EMMC_TM_DIV_OFF		0x8c
-#define LS2010_EMMC_TM_DIV_MASK		GENMASK(7, 0)
-#define LS2010_EMMC_TM_DIV_VAL		0
-#define LS2010_EMMC_CCLK_TX_MUX_OFF	0x7c
-#define LS2010_EMMC_CCLK_TX_MUX_MASK	GENMASK(4, 0)
-#define LS2010_EMMC_CCLK_TX_MUX_IDX	0
-#define LS2010_EMMC_CCLK_TX_DIV_OFF	0x80
-#define LS2010_EMMC_CCLK_TX_DIV_MASK	GENMASK(9, 0)
-#define LS2010_EMMC_CCLK_TX_DIV_VAL	0x10
-#define LS2010_EMMC_CCLK_RX_MUX_OFF	0x94
-#define LS2010_EMMC_CCLK_RX_MUX_MASK	GENMASK(6, 0)
-#define LS2010_EMMC_CCLK_RX_MUX_IDX	2
-#define LS2010_EMMC_REG0			0x144
-#define LS2010_EMMC_REG0_TX_CLK_INV_SEL		BIT(25)
-#define LS2010_EMMC_SOFT_RST_N_REG0		0x110
-#define LS2010_EMMC_SOFT_RST_N_CLK_MASK		GENMASK(13, 10)
-
-#define LS2010_EMMC_CORE_CG_OFF			0x78
-#define LS2010_EMMC_CCLK_TX_CG_OFF		0x84
-#define LS2010_EMMC_TM_CG_OFF			0x90
-#define LS2010_EMMC_CCLK_RX_CG_OFF		0x9c
-#define LS2010_EMMC_CTL0			0x138
-#define LS2010_EMMC_CTL0_CLK_STABLE_MASK	\
-	(BIT(22) | BIT(23) | BIT(24))
-#define LS2010_EMMC_CTL0_CARD_OVERRIDE_MASK	\
-	(BIT(25) | BIT(26) | BIT(28))
-
-#define LS2010_EMMC_AXI_SUBGATE_OFF		0x000
-#define LS2010_EMMC_AXI_SUBGATE_BIT		BIT(16)
-#define LS2010_EMMC_AHB_SUBGATE_OFF		0x008
-#define LS2010_EMMC_AHB_SUBGATE_BIT		BIT(12)
-
-static void ls2010_emmc_update_field(struct device *dev, void __iomem *base,
-				     u32 off, u32 mask, u32 val,
-				     const char *what)
-{
-	u32 old = readl(base + off);
-	u32 new = (old & ~mask) | (val & mask);
-
-	writel(new, base + off);
-	dev_dbg(dev, "eMMC self-init: %s 0x%03x 0x%08x -> 0x%08x\n",
-		what, off, old, new);
-}
-
-static void ls2010_emmc_warn_unset(struct device *dev, void __iomem *base,
-				   u32 off, u32 bits, const char *what)
-{
-	u32 val = readl(base + off);
-
-	if ((val & bits) != bits)
-		dev_warn(dev, "eMMC self-init: %s not set (0x%03x = 0x%08x)\n",
-			 what, off, val);
-}
-
-static void ls2010_emmc_boot_init(struct device *dev,
-				  struct ls2010_clk_ctrl *ctrl)
-{
-
-	if (device_get_match_data(dev) != &ls2010_pipe_data)
-		return;
-
-	if (ctrl->emmc_init_done)
-		return;
-
-	ls2010_emmc_update_field(dev, ctrl->base, LS2010_EMMC_CORE_MUX_OFF,
-				 LS2010_EMMC_CORE_MUX_MASK,
-				 BIT(LS2010_EMMC_CORE_MUX_IDX), "core mux");
-	ls2010_emmc_update_field(dev, ctrl->base, LS2010_EMMC_CORE_DIV_OFF,
-				 LS2010_EMMC_CORE_DIV_MASK,
-				 LS2010_EMMC_CORE_DIV_VAL, "core div");
-	ls2010_emmc_update_field(dev, ctrl->base, LS2010_EMMC_TM_MUX_OFF,
-				 LS2010_EMMC_TM_MUX_MASK,
-				 BIT(LS2010_EMMC_TM_MUX_IDX), "tm mux");
-	ls2010_emmc_update_field(dev, ctrl->base, LS2010_EMMC_TM_DIV_OFF,
-				 LS2010_EMMC_TM_DIV_MASK,
-				 LS2010_EMMC_TM_DIV_VAL, "tm div");
-	ls2010_emmc_update_field(dev, ctrl->base, LS2010_EMMC_CCLK_TX_MUX_OFF,
-				 LS2010_EMMC_CCLK_TX_MUX_MASK,
-				 BIT(LS2010_EMMC_CCLK_TX_MUX_IDX),
-				 "cclk_tx mux");
-	ls2010_emmc_update_field(dev, ctrl->base, LS2010_EMMC_CCLK_TX_DIV_OFF,
-				 LS2010_EMMC_CCLK_TX_DIV_MASK,
-				 LS2010_EMMC_CCLK_TX_DIV_VAL,
-				 "cclk_tx div");
-	ls2010_emmc_update_field(dev, ctrl->base, LS2010_EMMC_CCLK_RX_MUX_OFF,
-				 LS2010_EMMC_CCLK_RX_MUX_MASK,
-				 BIT(LS2010_EMMC_CCLK_RX_MUX_IDX),
-				 "cclk_rx mux");
-
-	ls2010_emmc_update_field(dev, ctrl->base, LS2010_EMMC_REG0,
-				 LS2010_EMMC_REG0_TX_CLK_INV_SEL,
-				 LS2010_EMMC_REG0_TX_CLK_INV_SEL,
-				 "TX_CLK_INV_SEL");
-	ls2010_emmc_warn_unset(dev, ctrl->base, LS2010_EMMC_REG0,
-			       LS2010_EMMC_REG0_TX_CLK_INV_SEL,
-			       "TX_CLK_INV_SEL");
-
-	ls2010_emmc_update_field(dev, ctrl->base, LS2010_EMMC_SOFT_RST_N_REG0,
-				 LS2010_EMMC_SOFT_RST_N_CLK_MASK,
-				 LS2010_EMMC_SOFT_RST_N_CLK_MASK,
-				 "clock reset release");
-	ls2010_emmc_warn_unset(dev, ctrl->base, LS2010_EMMC_SOFT_RST_N_REG0,
-			       LS2010_EMMC_SOFT_RST_N_CLK_MASK,
-			       "clock reset release");
-
-	ls2010_emmc_update_field(dev, ctrl->base, LS2010_EMMC_CORE_CG_OFF,
-				 LS2010_EMMC_CG_EN, LS2010_EMMC_CG_EN,
-				 "core clock gate");
-	ls2010_emmc_update_field(dev, ctrl->base, LS2010_EMMC_CCLK_TX_CG_OFF,
-				 LS2010_EMMC_CG_EN, LS2010_EMMC_CG_EN,
-				 "cclk_tx clock gate");
-	ls2010_emmc_update_field(dev, ctrl->base, LS2010_EMMC_TM_CG_OFF,
-				 LS2010_EMMC_CG_EN, LS2010_EMMC_CG_EN,
-				 "tm clock gate");
-	ls2010_emmc_update_field(dev, ctrl->base, LS2010_EMMC_CCLK_RX_CG_OFF,
-				 LS2010_EMMC_CG_EN, LS2010_EMMC_CG_EN,
-				 "cclk_rx clock gate");
-
-	ls2010_emmc_update_field(dev, ctrl->base, LS2010_EMMC_CTL0,
-				 LS2010_EMMC_CTL0_CLK_STABLE_MASK,
-				 LS2010_EMMC_CTL0_CLK_STABLE_MASK,
-				 "INT_BCLK/ACLK/TMCLK_STABLE");
-	ls2010_emmc_warn_unset(dev, ctrl->base, LS2010_EMMC_CTL0,
-			       LS2010_EMMC_CTL0_CLK_STABLE_MASK,
-			       "INT_BCLK/ACLK/TMCLK_STABLE");
-
-	if (ctrl->subgate_base) {
-		ls2010_emmc_update_field(dev, ctrl->subgate_base,
-					 LS2010_EMMC_AXI_SUBGATE_OFF,
-					 LS2010_EMMC_AXI_SUBGATE_BIT,
-					 LS2010_EMMC_AXI_SUBGATE_BIT,
-					 "EMMC AXI sub-gate");
-		ls2010_emmc_warn_unset(dev, ctrl->subgate_base,
-				       LS2010_EMMC_AXI_SUBGATE_OFF,
-				       LS2010_EMMC_AXI_SUBGATE_BIT,
-				       "EMMC AXI sub-gate");
-		ls2010_emmc_update_field(dev, ctrl->subgate_base,
-					 LS2010_EMMC_AHB_SUBGATE_OFF,
-					 LS2010_EMMC_AHB_SUBGATE_BIT,
-					 LS2010_EMMC_AHB_SUBGATE_BIT,
-					 "EMMC AHB sub-gate");
-		ls2010_emmc_warn_unset(dev, ctrl->subgate_base,
-				       LS2010_EMMC_AHB_SUBGATE_OFF,
-				       LS2010_EMMC_AHB_SUBGATE_BIT,
-				       "EMMC AHB sub-gate");
-	} else {
-
-		dev_warn(dev, "eMMC self-init: no sub-gate window\n");
-	}
-
-	ls2010_emmc_update_field(dev, ctrl->base, LS2010_EMMC_CTL0,
-				 LS2010_EMMC_CTL0_CARD_OVERRIDE_MASK,
-				 LS2010_EMMC_CTL0_CARD_OVERRIDE_MASK,
-				 "card interface overrides");
-	ls2010_emmc_warn_unset(dev, ctrl->base, LS2010_EMMC_CTL0,
-			       LS2010_EMMC_CTL0_CARD_OVERRIDE_MASK,
-			       "card interface overrides");
-
-	udelay(10);
-
-	ctrl->emmc_init_done = true;
-	dev_info(dev, "eMMC clock self-init done\n");
-}
 
 static void ls2010_select_subgate_base(struct ls2010_clk_ctrl *ctrl,
 				       struct platform_device *pdev)
@@ -2545,9 +2276,17 @@ static int ls2010_domain_probe(struct platform_device *pdev)
 	clk_hw_data->num = num_cells;
 	hws = clk_hw_data->hws;
 
-	if (domain == &ls2010_pipe_data &&
-	    device_property_read_bool(dev, "linkedsemi,emmc-boot-init"))
-		ls2010_emmc_boot_init(dev, ctrl);
+	if (domain == &ls2010_pipe_data) {
+		struct clk_hw *pad_hw;
+
+		pad_hw = devm_clk_hw_register_fixed_rate(dev,
+							 "pad_emmc_sd_clk_i",
+							 NULL, 0,
+							 25 * HZ_PER_MHZ);
+		if (IS_ERR(pad_hw))
+			return PTR_ERR(pad_hw);
+		ls2010_register_clkdev(dev, pad_hw, "emmc_pad_clk");
+	}
 
 	struct clk *c;
 

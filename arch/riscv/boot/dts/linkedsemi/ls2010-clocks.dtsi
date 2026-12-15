@@ -77,7 +77,8 @@
 
 		rst_pipe: reset-controller@90928000 {
 			compatible = "linkedsemi,ls2010-pipe-reset";
-			reg = <0x0 0x90928000 0x0 0x1000>;
+			reg = <0x0 0x90928000 0x0 0x1000>,
+			      <0x0 0x60500000 0x0 0x1000>;
 			#reset-cells = <1>;
 		};
 	};

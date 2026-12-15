@@ -11,13 +11,17 @@ struct ls2010_reset_domain {
 	u32 rst_off;
 	u32 rst_mask;
 };
-
 struct ls2010_reset {
 	struct reset_controller_dev rcdev;
 	void __iomem *base;
+	void __iomem *base_top;
 	u32 rst_off;
 	u32 rst_mask;
 };
+
+#define LS2010_PIPE_RESET_AXI_TOP	23
+#define LS2010_PIPE_RESET_AHB_TOP	24
+#define LS2010_PIPE_RESET_NR		25
 
 static const struct ls2010_reset_domain ls2010_cpu0_reset_data = {
 	.name = "cpu0",
@@ -54,44 +58,77 @@ static inline struct ls2010_reset *to_ls2010_reset(struct reset_controller_dev *
 	return container_of(rcdev, struct ls2010_reset, rcdev);
 }
 
+static int ls2010_reset_resolve(struct ls2010_reset *rst, unsigned long id,
+				void __iomem **base, u32 *off, u32 *bit)
+{
+	if (id == LS2010_PIPE_RESET_AXI_TOP) {
+		if (!rst->base_top)
+			return -EINVAL;
+		*base = rst->base_top;
+		*off = 0xac;
+		*bit = BIT(5);
+		return 0;
+	}
+	if (id == LS2010_PIPE_RESET_AHB_TOP) {
+		if (!rst->base_top)
+			return -EINVAL;
+		*base = rst->base_top;
+		*off = 0xbc;
+		*bit = BIT(1);
+		return 0;
+	}
+	if (id >= BITS_PER_TYPE(rst->rst_mask) || !(rst->rst_mask & BIT(id)))
+		return -EINVAL;
+	*base = rst->base;
+	*off = rst->rst_off;
+	*bit = BIT(id);
+	return 0;
+}
+
 static int ls2010_reset_assert(struct reset_controller_dev *rcdev, unsigned long id)
 {
 	struct ls2010_reset *rst = to_ls2010_reset(rcdev);
-	u32 val;
+	void __iomem *base;
+	u32 off, bit, val;
+	int ret;
 
-	if (!(rst->rst_mask & BIT(id)))
-		return -EINVAL;
-
-	val = readl(rst->base + rst->rst_off);
-	val &= ~BIT(id);
-	writel(val, rst->base + rst->rst_off);
+	ret = ls2010_reset_resolve(rst, id, &base, &off, &bit);
+	if (ret)
+		return ret;
+	val = readl(base + off);
+	val &= ~bit;
+	writel(val, base + off);
 	return 0;
 }
 
 static int ls2010_reset_deassert(struct reset_controller_dev *rcdev, unsigned long id)
 {
 	struct ls2010_reset *rst = to_ls2010_reset(rcdev);
-	u32 val;
+	void __iomem *base;
+	u32 off, bit, val;
+	int ret;
 
-	if (!(rst->rst_mask & BIT(id)))
-		return -EINVAL;
-
-	val = readl(rst->base + rst->rst_off);
-	val |= BIT(id);
-	writel(val, rst->base + rst->rst_off);
+	ret = ls2010_reset_resolve(rst, id, &base, &off, &bit);
+	if (ret)
+		return ret;
+	val = readl(base + off);
+	val |= bit;
+	writel(val, base + off);
 	return 0;
 }
 
 static int ls2010_reset_status(struct reset_controller_dev *rcdev, unsigned long id)
 {
 	struct ls2010_reset *rst = to_ls2010_reset(rcdev);
-	u32 val;
+	void __iomem *base;
+	u32 off, bit, val;
+	int ret;
 
-	if (!(rst->rst_mask & BIT(id)))
-		return -EINVAL;
-
-	val = readl(rst->base + rst->rst_off);
-	return !(val & BIT(id));
+	ret = ls2010_reset_resolve(rst, id, &base, &off, &bit);
+	if (ret)
+		return ret;
+	val = readl(base + off);
+	return !(val & bit);
 }
 
 static const struct reset_control_ops ls2010_reset_ops = {
@@ -122,14 +159,22 @@ static int ls2010_reset_probe(struct platform_device *pdev)
 	if (!rst->base)
 		return -ENOMEM;
 
+	res = platform_get_resource(pdev, IORESOURCE_MEM, 1);
+	if (res) {
+		rst->base_top = devm_ioremap(&pdev->dev, res->start,
+					     resource_size(res));
+		if (!rst->base_top)
+			return -ENOMEM;
+	}
+
 	rst->rst_off = domain->rst_off;
 	rst->rst_mask = domain->rst_mask;
 	rst->rcdev.owner = THIS_MODULE;
 	rst->rcdev.ops = &ls2010_reset_ops;
 	rst->rcdev.dev = &pdev->dev;
 	rst->rcdev.of_node = pdev->dev.of_node;
-	rst->rcdev.nr_resets = fls(domain->rst_mask);
-
+	rst->rcdev.nr_resets = max_t(u32, fls(domain->rst_mask),
+				     LS2010_PIPE_RESET_NR);
 	return devm_reset_controller_register(&pdev->dev, &rst->rcdev);
 }
 

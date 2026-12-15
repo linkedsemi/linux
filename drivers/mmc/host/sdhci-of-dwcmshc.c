@@ -11,6 +11,7 @@
 #include <linux/arm-smccc.h>
 #include <linux/bitfield.h>
 #include <linux/clk.h>
+#include <linux/delay.h>
 #include <linux/dma-mapping.h>
 #include <linux/iopoll.h>
 #include <linux/kernel.h>
@@ -54,6 +55,9 @@
 #define DWCMSHC_LS_MSHC_CTRL_R		0x508
 #define DWCMSHC_LS_CMD_CONFLICT_CHECK	BIT(0)
 #define DWCMSHC_LS_EMMC_CTRL_R		0x52C
+#define DWCMSHC_LS_EMMC_CTL0		0x138
+#define DWCMSHC_LS_EMMC_CTL0_STABLE	(BIT(22) | BIT(23) | BIT(24))
+#define DWCMSHC_LS_EMMC_CTL0_OVERRIDE	(BIT(25) | BIT(26) | BIT(28))
 
 /*
  * Linkedsemi LS2010 card clock generation.  The SDCLK pin is not driven by
@@ -71,27 +75,17 @@
  * so SDCLK == base.  The driver therefore keeps host->max_clk equal to the
  * base clock it programmed and lets the SDHCI core write FREQ_SEL 0.
  *
- * The delay line taps come from the CMU910-HS200-DS7 reference.  The inverted
+ * The delay line taps come from the LS2010 eMMC reference.  The inverted
  * passthrough path is only used at identification and the lowest gears: on
  * this board it delivers half the expected rate from 40 MHz on (16.7 MB/s
  * instead of 30 MB/s), while the manual delay line with TX tap 54 stays error
  * free at 40, 50, 66.7 and 100 MHz.
  */
-#define DWCMSHC_LS_PIPE_TX_SRC		0x7c
-#define DWCMSHC_LS_PIPE_TX_SRC_MASK	0x1f
-#define DWCMSHC_LS_PIPE_TX_SRC_CPLL	2
-#define DWCMSHC_LS_PIPE_TX_DIV		0x80
-#define DWCMSHC_LS_PIPE_TX_DIV_MASK	0x3ff
-#define DWCMSHC_LS_PIPE_TX_GATE		0x84
-#define DWCMSHC_LS_PIPE_RX_SRC		0x94
-#define DWCMSHC_LS_PIPE_RX_DIV		0x98
-#define DWCMSHC_LS_PIPE_RX_GATE		0x9c
 #define DWCMSHC_LS_PIPE_TX_CFG		0x144
 #define DWCMSHC_LS_PIPE_TAP		0x148
 #define DWCMSHC_LS_PIPE_CTRL		0x14c
 #define DWCMSHC_LS_TAP_PRELOAD		0x00040080u
 #define DWCMSHC_LS_TX_SRC_HZ		200000000u
-#define DWCMSHC_LS_TX_DIV_MAX		0x3ffu
 #define DWCMSHC_LS_SETTLE_US		1100u
 #define DWCMSHC_LS_RELOAD		2
 /* Tuning and auto-tuning fields in AT_CTRL_R control register */
@@ -276,6 +270,15 @@ struct linkedsemi_priv {
 	bool vendor_init_done;
 	struct regmap *pipe;
 	u32 tx_div;
+	struct clk_bulk_data clks[6];
+	struct reset_control *rst[6];
+	struct clk *cpll_clk;
+	struct clk *pad_clk;
+	struct clk *xtal_clk;
+	struct clk *tx_mux;
+	struct clk *rx_mux;
+	struct clk *core_mux;
+	struct clk *tm_mux;
 };
 
 #define DWCMSHC_MAX_OTHER_CLKS 3
@@ -391,6 +394,14 @@ static void dwcmshc_ls_vendor_init(struct sdhci_host *host,
 		     DWCMSHC_EMMC_RST_N_OE;
 	sdhci_writew(host, emmc_ctrl, DWCMSHC_LS_EMMC_CTRL_R);
 
+	{
+		u32 ctl0 = sdhci_readl(host, DWCMSHC_LS_EMMC_CTL0);
+
+		ctl0 |= DWCMSHC_LS_EMMC_CTL0_STABLE |
+			DWCMSHC_LS_EMMC_CTL0_OVERRIDE;
+		sdhci_writel(host, ctl0, DWCMSHC_LS_EMMC_CTL0);
+	}
+
 	if (!priv->vendor_init_done) {
 		priv->vendor_init_done = true;
 		dev_info(mmc_dev(host->mmc),
@@ -406,6 +417,15 @@ static void dwcmshc_ls_sdhci_reset(struct sdhci_host *host, u8 mask)
 	struct dwcmshc_priv *dwc_priv = sdhci_pltfm_priv(pltfm_host);
 
 	dwcmshc_reset(host, mask);
+
+	if (dwc_priv->flags & FLAG_IO_FIXED_1V8) {
+		u16 ctrl_2 = sdhci_readw(host, SDHCI_HOST_CONTROL2);
+
+		if (!(ctrl_2 & SDHCI_CTRL_VDD_180)) {
+			ctrl_2 |= SDHCI_CTRL_VDD_180;
+			sdhci_writew(host, ctrl_2, SDHCI_HOST_CONTROL2);
+		}
+	}
 
 	if (mask & SDHCI_RESET_ALL)
 		dwcmshc_ls_vendor_init(host, dwc_priv);
@@ -425,7 +445,7 @@ struct dwcmshc_ls_gear {
 
 static const struct dwcmshc_ls_gear dwcmshc_ls_gears[] = {
 	{  25000000u, 0x02000000u, 0x00000000u, 4u, 0u },
-	{  66666667u, 0x04000000u, 0x00020436u, 4u, 0u },
+	{  66666667u, 0x04000000u, 0x00020436u, 2u, 3u },
 	{ 200000000u, 0x04000000u, 0x00016c33u, 2u, 1u },
 };
 
@@ -445,138 +465,223 @@ static const struct dwcmshc_ls_gear *dwcmshc_ls_gear(unsigned int hz)
  * and divider registers, the preloaded tap value, then both gates on and the
  * final tap value.  The preload marker forces the delay line to re-latch.
  */
-static int dwcmshc_ls_load(struct sdhci_host *host, struct linkedsemi_priv *priv,
-			   u32 div, const struct dwcmshc_ls_gear *gear)
+static void dwcmshc_ls_phy_load(struct device *dev,
+				 struct linkedsemi_priv *priv,
+				 const struct dwcmshc_ls_gear *gear)
 {
-	struct device *dev = mmc_dev(host->mmc);
 	struct regmap *pipe = priv->pipe;
 	u32 val;
 	int ret = 0;
 
-	regmap_write(pipe, DWCMSHC_LS_PIPE_TX_GATE, 0);
-	regmap_write(pipe, DWCMSHC_LS_PIPE_RX_GATE, 0);
-	regmap_write(pipe, DWCMSHC_LS_PIPE_RX_DIV, gear->rx_div);
-	regmap_write(pipe, DWCMSHC_LS_PIPE_TX_DIV, div);
 	regmap_write(pipe, DWCMSHC_LS_PIPE_TX_CFG, gear->tx_cfg);
-	regmap_write(pipe, DWCMSHC_LS_PIPE_RX_SRC, gear->rx_src);
 	regmap_write(pipe, DWCMSHC_LS_PIPE_TAP, gear->tap | DWCMSHC_LS_TAP_PRELOAD);
-	regmap_write(pipe, DWCMSHC_LS_PIPE_TX_GATE, 1);
-	regmap_write(pipe, DWCMSHC_LS_PIPE_RX_GATE, 1);
 	regmap_write(pipe, DWCMSHC_LS_PIPE_TAP, gear->tap);
 	regmap_write(pipe, DWCMSHC_LS_PIPE_CTRL, 0);
 
-	if (regmap_read(pipe, DWCMSHC_LS_PIPE_TX_SRC, &val) ||
-	    (val & DWCMSHC_LS_PIPE_TX_SRC_MASK) != DWCMSHC_LS_PIPE_TX_SRC_CPLL)
-		ret = -EINVAL;
-	if (regmap_read(pipe, DWCMSHC_LS_PIPE_TX_DIV, &val) ||
-	    (val & DWCMSHC_LS_PIPE_TX_DIV_MASK) != div)
-		ret = -EINVAL;
 	if (regmap_read(pipe, DWCMSHC_LS_PIPE_TX_CFG, &val) || val != gear->tx_cfg)
 		ret = -EINVAL;
 	if (regmap_read(pipe, DWCMSHC_LS_PIPE_TAP, &val) || val != gear->tap)
 		ret = -EINVAL;
-	if (regmap_read(pipe, DWCMSHC_LS_PIPE_RX_SRC, &val) || val != gear->rx_src)
-		ret = -EINVAL;
-	if (regmap_read(pipe, DWCMSHC_LS_PIPE_RX_DIV, &val) || val != gear->rx_div)
-		ret = -EINVAL;
-	if (regmap_read(pipe, DWCMSHC_LS_PIPE_TX_GATE, &val) || val != 1u)
-		ret = -EINVAL;
-	if (regmap_read(pipe, DWCMSHC_LS_PIPE_RX_GATE, &val) || val != 1u)
-		ret = -EINVAL;
-
 	if (ret)
-		dev_warn(dev, "delay line load for %u Hz did not stick\n",
-			 DWCMSHC_LS_TX_SRC_HZ / (div + 1u));
-
-	return ret;
+		dev_warn(dev, "delay line load did not stick\n");
 }
 
-/*
- * Program the card clock.  The divider is the one that gives the requested
- * frequency directly (200 MHz / (val + 1)), and the whole reference load
- * sequence runs twice because the first load of the delay line after the
- * clock gates open can latch a stale phase.
- */
 static void dwcmshc_ls_set_clock(struct sdhci_host *host, unsigned int clock)
 {
 	struct sdhci_pltfm_host *pltfm_host = sdhci_priv(host);
 	struct dwcmshc_priv *dwc_priv = sdhci_pltfm_priv(pltfm_host);
 	struct linkedsemi_priv *priv = dwc_priv->priv;
 	const struct dwcmshc_ls_gear *gear;
-	unsigned int div, base;
-	int i;
+	struct clk *tx_clk, *rx_clk;
+	unsigned int base, rx_hz;
+	int err, i;
 
-	if (!priv || !priv->pipe || !clock) {
+	if (!priv || !clock) {
 		sdhci_set_clock(host, clock);
 		return;
 	}
 
-	div = DIV_ROUND_CLOSEST(DWCMSHC_LS_TX_SRC_HZ, clock);
-	div = clamp(div, 1u, DWCMSHC_LS_TX_DIV_MAX + 1u);
-	base = DWCMSHC_LS_TX_SRC_HZ / div;
-	gear = dwcmshc_ls_gear(base);
-
-	host->max_clk = base;
-	host->mmc->actual_clock = base;
+	tx_clk = priv->clks[4].clk;
+	rx_clk = priv->clks[5].clk;
 
 	for (i = 0; i < DWCMSHC_LS_RELOAD; i++) {
+		clk_disable_unprepare(tx_clk);
+		clk_disable_unprepare(rx_clk);
+
+		err = clk_set_rate(tx_clk, clock);
+		if (err)
+			dev_err(mmc_dev(host->mmc), "tx clk rate %u failed: %d\n",
+				clock, err);
+		base = clk_get_rate(tx_clk);
+		gear = dwcmshc_ls_gear(base);
+
+		if (gear->rx_src == 2u) {
+			err = clk_set_parent(priv->rx_mux, priv->cpll_clk);
+			rx_hz = DWCMSHC_LS_TX_SRC_HZ / (gear->rx_div + 1u);
+		} else {
+			err = clk_set_parent(priv->rx_mux, priv->pad_clk);
+			rx_hz = 25000000u;
+		}
+		if (err)
+			dev_err(mmc_dev(host->mmc), "rx mux select failed: %d\n", err);
+		err = clk_set_rate(rx_clk, rx_hz);
+		if (err)
+			dev_err(mmc_dev(host->mmc), "rx clk rate %u failed: %d\n",
+				rx_hz, err);
+
+		host->max_clk = base;
+		host->mmc->actual_clock = base;
+
 		sdhci_writew(host, 0, SDHCI_CLOCK_CONTROL);
 		sdhci_writew(host, SDHCI_CLOCK_INT_EN | SDHCI_CLOCK_PLL_EN,
 			     SDHCI_CLOCK_CONTROL);
-		dwcmshc_ls_load(host, priv, div - 1u, gear);
+		err = clk_prepare_enable(tx_clk);
+		if (err)
+			dev_err(mmc_dev(host->mmc), "tx clk enable failed: %d\n", err);
+		err = clk_prepare_enable(rx_clk);
+		if (err)
+			dev_err(mmc_dev(host->mmc), "rx clk enable failed: %d\n", err);
+
+		if (priv->pipe)
+			dwcmshc_ls_phy_load(mmc_dev(host->mmc), priv, gear);
+
 		sdhci_writew(host, SDHCI_CLOCK_INT_EN | SDHCI_CLOCK_CARD_EN |
 				    SDHCI_CLOCK_PLL_EN,
 			     SDHCI_CLOCK_CONTROL);
 		udelay(DWCMSHC_LS_SETTLE_US);
 	}
 
-	if (priv->tx_div != div - 1u) {
+	if (priv->tx_div != base) {
 		dev_info(mmc_dev(host->mmc),
-			 "sdclk %u Hz: base clock %u Hz (0x80=0x%x tap=0x%x)\n",
-			 clock, base, div - 1u, gear->tap);
-		priv->tx_div = div - 1u;
+			 "sdclk %u Hz: tx %lu Hz rx %lu Hz tap=0x%x rx=%u/%u\n",
+			 clock, clk_get_rate(tx_clk), clk_get_rate(rx_clk),
+			 gear->tap, gear->rx_src, gear->rx_div);
+		priv->tx_div = base;
 	}
 }
 
 static int dwcmshc_ls_init(struct device *dev, struct sdhci_host *host,
 			   struct dwcmshc_priv *dwc_priv)
 {
+	static const char * const clk_names[] = {
+		"axi", "ahb", "core", "tm", "tx", "rx",
+	};
+	static const char * const rst_names[] = {
+		"axi", "ahb", "core", "tx", "tm", "rx",
+	};
 	struct linkedsemi_priv *priv;
+	int i, err;
 
 	priv = devm_kzalloc(dev, sizeof(*priv), GFP_KERNEL);
 	if (!priv)
 		return -ENOMEM;
 
 	dwc_priv->priv = priv;
+	dwc_priv->flags |= FLAG_IO_FIXED_1V8;
+	host->flags &= ~SDHCI_SIGNALING_330;
+	host->flags |= SDHCI_SIGNALING_180;
 
-	/*
-	 * The COM8 board has the eMMC I/O rail tied to 1.8 V (C295 removed), so
-	 * the card may be run in HS200 mode.  The host does not need a tuning
-	 * engine: the delay line taps are programmed by dwcmshc_ls_set_clock().
-	 */
-	host->mmc->caps2 |= MMC_CAP2_HS200_1_8V_SDR;
+	for (i = 0; i < 6; i++)
+		priv->clks[i].id = clk_names[i];
+	err = devm_clk_bulk_get(dev, 6, priv->clks);
+	if (err)
+		return dev_err_probe(dev, err, "failed to get eMMC clocks\n");
+
+	for (i = 0; i < 6; i++) {
+		priv->rst[i] = devm_reset_control_get_exclusive(dev, rst_names[i]);
+		if (IS_ERR(priv->rst[i]))
+			return dev_err_probe(dev, PTR_ERR(priv->rst[i]),
+					     "failed to get reset %s\n", rst_names[i]);
+	}
+
+	priv->cpll_clk = clk_get(NULL, "clk_cpll_200m");
+	if (IS_ERR(priv->cpll_clk))
+		return dev_err_probe(dev, PTR_ERR(priv->cpll_clk),
+				     "failed to get cpll 200m\n");
+	priv->xtal_clk = devm_clk_get(dev, "xtal25");
+	if (IS_ERR(priv->xtal_clk))
+		return dev_err_probe(dev, PTR_ERR(priv->xtal_clk),
+				     "failed to get xtal 25m\n");
+	priv->pad_clk = clk_get(NULL, "emmc_pad_clk");
+	if (IS_ERR(priv->pad_clk))
+		return dev_err_probe(dev, PTR_ERR(priv->pad_clk),
+				     "failed to get emmc pad clock\n");
+	priv->tx_mux = clk_get(NULL, "emmc_tx_mux");
+	if (IS_ERR(priv->tx_mux))
+		return dev_err_probe(dev, PTR_ERR(priv->tx_mux),
+				     "failed to get emmc tx mux\n");
+	priv->rx_mux = clk_get(NULL, "emmc_rx_mux");
+	if (IS_ERR(priv->rx_mux))
+		return dev_err_probe(dev, PTR_ERR(priv->rx_mux),
+				     "failed to get emmc rx mux\n");
+	priv->core_mux = clk_get(NULL, "emmc_core_mux");
+	if (IS_ERR(priv->core_mux))
+		return dev_err_probe(dev, PTR_ERR(priv->core_mux),
+				     "failed to get emmc core mux\n");
+	priv->tm_mux = clk_get(NULL, "emmc_tm_mux");
+	if (IS_ERR(priv->tm_mux))
+		return dev_err_probe(dev, PTR_ERR(priv->tm_mux),
+				     "failed to get emmc tm mux\n");
+
+	for (i = 0; i < 6; i++) {
+		err = reset_control_assert(priv->rst[i]);
+		if (err)
+			return dev_err_probe(dev, err, "failed to assert reset %s\n",
+					     rst_names[i]);
+	}
+	udelay(20);
+
+	err = clk_set_parent(priv->tx_mux, priv->cpll_clk);
+	if (err)
+		return dev_err_probe(dev, err, "failed to select tx mux\n");
+	err = clk_set_parent(priv->core_mux, priv->cpll_clk);
+	if (err)
+		return dev_err_probe(dev, err, "failed to select core mux\n");
+	err = clk_set_parent(priv->tm_mux, priv->xtal_clk);
+	if (err)
+		return dev_err_probe(dev, err, "failed to select tm mux\n");
+	err = clk_set_parent(priv->rx_mux, priv->pad_clk);
+	if (err)
+		return dev_err_probe(dev, err, "failed to select rx mux\n");
+
+	err = clk_set_rate(priv->clks[2].clk, DWCMSHC_LS_TX_SRC_HZ);
+	if (err)
+		return dev_err_probe(dev, err, "failed to set core clock\n");
+	err = clk_set_rate(priv->clks[3].clk, 25000000u);
+	if (err)
+		return dev_err_probe(dev, err, "failed to set tm clock\n");
+	err = clk_set_rate(priv->clks[4].clk, 400000u);
+	if (err)
+		return dev_err_probe(dev, err, "failed to set tx clock\n");
+	err = clk_set_rate(priv->clks[5].clk, 25000000u);
+	if (err)
+		return dev_err_probe(dev, err, "failed to set rx clock\n");
+
+	err = clk_bulk_prepare_enable(6, priv->clks);
+	if (err)
+		return dev_err_probe(dev, err, "failed to enable eMMC clocks\n");
+	udelay(20);
+
+	for (i = 0; i < 6; i++) {
+		err = reset_control_deassert(priv->rst[i]);
+		if (err)
+			return dev_err_probe(dev, err, "failed to deassert reset %s\n",
+					     rst_names[i]);
+	}
+	udelay(20);
 
 	priv->pipe = syscon_regmap_lookup_by_phandle(dev->of_node,
 						     "linkedsemi,pipe-sys");
 	if (IS_ERR(priv->pipe)) {
-		dev_warn(dev, "no linkedsemi,pipe-sys, card clock is fixed\n");
+		dev_warn(dev, "no linkedsemi,pipe-sys, vendor PHY registers unavailable\n");
 		priv->pipe = NULL;
 	}
-	if (!IS_ERR_OR_NULL(priv->pipe)) {
-		u32 src;
 
-		/*
-		 * The divider arithmetic assumes the 200 MHz CPLL source;
-		 * a different source select invalidates it, so tell the user.
-		 */
-		if (!regmap_read(priv->pipe, DWCMSHC_LS_PIPE_TX_SRC, &src) &&
-		    (src & DWCMSHC_LS_PIPE_TX_SRC_MASK) !=
-			    DWCMSHC_LS_PIPE_TX_SRC_CPLL)
-			dev_warn(dev, "cclk_tx source is %u, expected %u\n",
-				 src & DWCMSHC_LS_PIPE_TX_SRC_MASK,
-				 DWCMSHC_LS_PIPE_TX_SRC_CPLL);
-	}
-
+	dev_info(dev, "framework clocks tx=%lu rx=%lu core=%lu tm=%lu\n",
+		 clk_get_rate(priv->clks[4].clk),
+		 clk_get_rate(priv->clks[5].clk),
+		 clk_get_rate(priv->clks[2].clk),
+		 clk_get_rate(priv->clks[3].clk));
 	dev_info(dev, "vendor area1 base 0x%x\n", dwc_priv->vendor_specific_area1);
 
 	return 0;
