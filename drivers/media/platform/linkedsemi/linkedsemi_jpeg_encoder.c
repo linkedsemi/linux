@@ -1978,6 +1978,8 @@ static void linkedsemi_video_ctrls_fini(struct linkedsemi_ve *lsve)
  * clock
  */
 
+#if defined(LINKEDSEMI_VIDEO_CLK)
+
 static int linkedsemi_video_clk_init(struct linkedsemi_ve *video)
 {
 	struct device *dev = video->dev;
@@ -2013,6 +2015,8 @@ static void linkedsemi_video_clk_fini(struct linkedsemi_ve *video)
 
 	dev_info(video->dev, "Release sysclk\n");
 }
+
+#endif
 
 /* ---------------------------------------------------------------------------
  * memory
@@ -2061,9 +2065,11 @@ static int linkedsemi_jpeg_driver_probe(struct platform_device *pdev)
 	lsve->dev = dev;
 	lsve->hwfuncs = &linkedsemi_ve_hwops;
 
+#if defined(LINKEDSEMI_VIDEO_CLK)
 	ret = linkedsemi_video_clk_init(lsve);
 	if (ret)
 		return ret;
+#endif
 
 	atomic64_set(&lsve->vsync_counter, 0);
 	atomic64_set(&lsve->line_meet_counter, 0);
@@ -2260,7 +2266,9 @@ static void linkedsemi_jpeg_driver_remove(struct platform_device *pdev)
 
 	lsve->hwfuncs->fini(lsve);
 
+#if defined(LINKEDSEMI_VIDEO_CLK)
 	linkedsemi_video_clk_fini(lsve);
+#endif
 
 	mutex_destroy(&lsve->video_lock);
 }
