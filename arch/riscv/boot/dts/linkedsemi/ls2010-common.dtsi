@@ -878,6 +878,41 @@
 			reg = <0x0 0x90928000 0x0 0x1000>;
 		};
 
+		video0: video0@90900000 {
+			compatible = "linkedsemi,video";
+			reg = <0x0 0x90900000 0x0 0x10000    /*  VPN0 */
+			       0x0 0x90920000 0x0 0x04000>;  /* JPEG0 */
+
+			interrupt-parent = <&plic>;
+			interrupts = <54 4>;
+
+			restart_interval = <100>;
+			format = "jpeg";
+			subsampling = "yuv444";
+			framerate = <60>;
+			nol = <3>;
+			memory-region = <&vga0>;
+
+			boot-display-timing {
+				pixel-clock-frequency = <40000000>;
+				frame_rate = <60>;
+
+				hactive = <800>;
+				hback-porch = <88>;
+				hfront-porch = <40>;
+				hsync-len = <128>;
+
+				vactive = <600>;
+				vback-porch = <23>;
+				vfront-porch = <1>;
+				vsync-len = <4>;
+
+				hsync-active = <0>;
+				vsync-active = <0>;
+				de-active = <1>;
+				pixelclk-active = <0>;
+			};
+		};
 
 		fwqspi: spi@61000000 {
 			compatible = "linkedsemi,dwc-ssi-1.01a";
