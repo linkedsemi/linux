@@ -1,10 +1,40 @@
 #include "linkedsemi_bo.h"
 
+#define  LS_MEMSET32_BUG_IMPL              1
+
 /* aarrggbb */
 static const unsigned int color_table[] = {
 	0xFFFFFFFF, 0xFF0000FF, 0xFF00FF00, 0xFFFF0000,
 	0xFF000000, 0xFFFFFF00, 0xFFFF00FF, 0xFF00FFFF,
 };
+
+#if LS_MEMSET32_BUG_IMPL
+static void *
+setmem32(uint32_t *s, uint32_t v, size_t count)
+{
+	uint32_t *xs = s;
+	unsigned int j = 0;
+
+	while (count--) {
+		*xs++ = v;
+		++j;
+		if (j == 8) {
+			wmb();
+			j = 0;
+		}
+	}
+
+	wmb();
+
+	return s;
+}
+#else
+static void *
+setmem32(uint32_t *s, uint32_t v, size_t count)
+{
+	return memset32(s, v, count);
+}
+#endif
 
 int ls_bo_alloc(struct device *dev,
 		unsigned int w,
@@ -55,7 +85,7 @@ static void fill_one_tile(uint32_t *base,
 	unsigned int i;
 
 	for (i = 0; i < tile_h; ++i) {
-		memset32(base, color, tile_w);
+		setmem32(base, color, tile_w);
 		base += stride;
 	}
 }
@@ -99,9 +129,9 @@ void ls_bo_clear(struct ls_bo *bo, unsigned int w, unsigned int h,
 		 const unsigned int *color, unsigned int id)
 {
 	if (color)
-		memset32(bo->vaddr, color[4], w * h);
+		setmem32(bo->vaddr, color[4], w * h);
 	else
-		memset32(bo->vaddr, 0, w * h);
+		setmem32(bo->vaddr, 0, w * h);
 }
 
 
@@ -115,7 +145,7 @@ void ls_bo_draw_v(struct ls_bo *bo, unsigned int w, unsigned int h,
 	for (n = 0; n < num; ++n) {
 		unsigned int *p = (unsigned int *)bo->vaddr + seg * n;
 		for (j = 0; j < h; ++j) {
-			memset32(p, color[n], seg);
+			setmem32(p, color[n], seg);
 			p += w;
 		}
 	}
@@ -131,7 +161,7 @@ void ls_bo_draw_h(struct ls_bo *bo, unsigned int width, unsigned int height,
 	unsigned int i;
 
 	for (i = 0; i < num; ++i) {
-		memset32(addr, color[i], rect);
+		setmem32(addr, color[i], rect);
 		addr += rect;
 	}
 }
@@ -151,6 +181,46 @@ void ls_bo_draw_s(struct ls_bo *bo, unsigned int w, unsigned int h,
 			fill_one_tile(base + i * square, square, square, bo->width, color_table[id]);
 		}
 		base += w * square;
+	}
+}
+
+static void fill_one_tile_io(uint32_t *base,
+			     unsigned int tile_w,
+			     unsigned int tile_h,
+			     unsigned int stride,
+			     unsigned int color)
+{
+	unsigned int i;
+	unsigned int j;
+
+	for (i = 0; i < tile_h; ++i) {
+		for (j = 0; j < tile_w; j++)
+			writel(color, base + j);
+		base += stride;
+	}
+}
+
+void linkedsemi_debug_draw_square(
+	unsigned int *base,
+	unsigned int w,
+	unsigned int h)
+{
+	const unsigned int nc = ARRAY_SIZE(color_table);
+	unsigned int stride = w;
+	unsigned int tile_w = w / nc;
+	unsigned int tile_h = h / nc;
+	unsigned int nw = w / tile_w;
+	unsigned int nh = h / tile_h;
+	unsigned int j, i;
+
+	for (j = 0; j < nh; ++j) {
+		for (i = 0; i < nw; ++i) {
+			unsigned int id = (i + j) % nc;
+			fill_one_tile_io(base + i * tile_w,
+					 tile_w, tile_h,
+					 stride, color_table[id]);
+		}
+		base += w * tile_h;
 	}
 }
 

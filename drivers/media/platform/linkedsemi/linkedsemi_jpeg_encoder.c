@@ -39,6 +39,14 @@ unsigned int debug = 0;
 module_param(debug, int, 0644);
 MODULE_PARM_DESC(debug, "Debug level (0=off,1=info,2=debug,3=reg ops)");
 
+unsigned int enable_on_start = 0;
+module_param(enable_on_start, int, 0644);
+MODULE_PARM_DESC(enable_on_start, "enable on start");
+
+unsigned int modenum = 1;
+module_param(modenum, int, 0644);
+MODULE_PARM_DESC(modenum, "default modenum to be used");
+
 #define STOP_TIMEOUT            msecs_to_jiffies(1000)
 #define FRAME_TIMEOUT           msecs_to_jiffies(100)
 
@@ -310,7 +318,7 @@ static void linkedsemi_wdma_stop(struct linkedsemi_ve *lsve)
 	hwfuncs->vpn_wreg32(lsve, 0x9004, 0x00);
 	hwfuncs->vpn_wreg32(lsve, 0x9008, 0x00);
 
-	v4l2_dbg(3, debug, &lsve->v4l2_dev, "wdma stop\n");
+	v4l2_dbg(2, debug, &lsve->v4l2_dev, "wdma stop\n");
 }
 
 /*
@@ -450,13 +458,14 @@ static void linkedsemi_scratch_vram_base(struct linkedsemi_ve *lsve)
 		dev_err(lsve->dev, "VRAM resource not prepared yet\n");
 	}
 
-	hwfuncs->vpn_wreg32(lsve, 0x980c, daddr);
 	hwfuncs->vpn_wreg32(lsve, 0x9810, daddr);
 	hwfuncs->vpn_wreg32(lsve, 0x9814, daddr);
 
 	hwfuncs->vpn_wreg32(lsve, 0x983c, daddr);
 	hwfuncs->vpn_wreg32(lsve, 0x9840, daddr);
 	hwfuncs->vpn_wreg32(lsve, 0x9844, daddr);
+
+	dev_info(lsve->dev, "%s: %d\n", __func__, __LINE__);
 }
 
 static void linkedsemi_ve_early_init(struct linkedsemi_ve *lsve)
@@ -495,6 +504,8 @@ static void linkedsemi_ve_early_init(struct linkedsemi_ve *lsve)
 	linkedsemi_jpeg_config_misc(lsve);
 
 	linkedsemi_jpeg_config_core_ip(lsve);
+
+	v4l2_dbg(1, debug, &lsve->v4l2_dev, "%s: %d\n", __func__, __LINE__);
 }
 
 static void
@@ -519,30 +530,37 @@ linkedsemi_ve_update_active_timing(struct linkedsemi_ve *lsve,
 	timing->pixelclock = dispmode->pixelclock;
 }
 
+
 static void linkedsemi_ve_late_init(struct linkedsemi_ve *lsve)
 {
+	const struct linkedsemi_ve_hw_funcs *hwfuncs = lsve->hwfuncs;
 	struct device *dev = lsve->dev;
 	unsigned int w = lsve->width;
 	unsigned int h = lsve->height;
-	int ret;
+
+	v4l2_dbg(1, debug, &lsve->v4l2_dev, "%s: %d\n", __func__, __LINE__);
 
 	/* driver private buffers */
-	lsve->fb_id = 0;
+	lsve->fb_id = 3;
+
+#if defined(LARGE_DMA_ALLOCATION_IS_GOOD)
 	ls_bo_alloc(dev, w, h, 4, ls_bo_clear, &lsve->fb[0]);
 	ls_bo_alloc(dev, w, h, 4, ls_bo_draw_h, &lsve->fb[1]);
 	ls_bo_alloc(dev, w, h, 4, ls_bo_draw_v, &lsve->fb[2]);
 	ls_bo_alloc(dev, w, h, 4, ls_bo_draw_s, &lsve->fb[3]);
+#endif
+
 	/* important */
 	ls_bo_alloc(dev, 4096, 1, 1, NULL, &lsve->jfif);
 
-	ret = linkedsemi_video_modeset(lsve, &lsve->dispmode);
-	if (!ret) {
-		/*
-		 * update the active timings once we have successfully
-		 * upgrade the hardware. Which act as tracking hw states
-		 * purpose.
-		 */
-		linkedsemi_ve_update_active_timing(lsve, &lsve->dispmode);
+
+	if (modeset) {
+		hwfuncs->modeset(lsve);
+
+		if (enable_on_start) {
+			linkedsemi_wdma_start(lsve, 0xC2000000, true);
+			linkedsemi_jpeg_hw_turn_on(lsve);
+		}
 	}
 
 	/* enable interrupts, ready to work */
@@ -556,10 +574,12 @@ static void linkedsemi_ve_fini(struct linkedsemi_ve *lsve)
 {
 	linkedsemi_video_disable_interrupts(lsve);
 
+#if defined(LARGE_DMA_ALLOCATION_IS_GOOD)
 	ls_bo_free(lsve->dev, &lsve->fb[0]);
 	ls_bo_free(lsve->dev, &lsve->fb[1]);
 	ls_bo_free(lsve->dev, &lsve->fb[2]);
 	ls_bo_free(lsve->dev, &lsve->fb[3]);
+#endif
 
 	ls_bo_free(lsve->dev, &lsve->jfif);
 }
@@ -572,7 +592,7 @@ static void linkedsemi_vpn_rdma_config(struct linkedsemi_ve *lsve,
 
 	hwfuncs->vpn_wreg32(lsve, 0x9800, 0x00000003);
 	hwfuncs->vpn_wreg32(lsve, 0x9804, 0x00000002);
-
+	hwfuncs->vpn_wreg32(lsve, 0x9804, 0x00000004);
 	hwfuncs->vpn_wreg32(lsve, 0x980c, daddr);
 
 	hwfuncs->vpn_wreg32(lsve, 0x9818, lsve->width * 4);
@@ -599,6 +619,21 @@ static void linkedsemi_vpn_otc_disable(struct linkedsemi_ve *lsve)
 	lsve->hwfuncs->vpn_wreg32(lsve, 0x0c00, 0xc70400e0);
 }
 
+static void linkedsemi_modeset_all(struct linkedsemi_ve *lsve)
+{
+	int ret;
+
+	ret = linkedsemi_video_modeset(lsve, &lsve->dispmode);
+	if (!ret) {
+		/*
+		 * update the active timings once we have successfully
+		 * upgrade the hardware. Which act as tracking hw states
+		 * purpose.
+		 */
+		linkedsemi_ve_update_active_timing(lsve, &lsve->dispmode);
+	}
+}
+
 static const struct linkedsemi_ve_hw_funcs linkedsemi_ve_hwops = {
 	.early_init = linkedsemi_ve_early_init,
 	.late_init = linkedsemi_ve_late_init,
@@ -615,6 +650,7 @@ static const struct linkedsemi_ve_hw_funcs linkedsemi_ve_hwops = {
 	.dump_htable = linkedsemi_jpeg_dump_htable,
 	.kickoff = linkedsemi_jpeg_kickoff,
 	.reset = linkedsemi_jpeg_hw_reset,
+	.modeset = linkedsemi_modeset_all,
 
 	.vpn_rreg32 = linkedsemi_vpn_rreg32,
 	.vpn_wreg32 = linkedsemi_vpn_wreg32,
@@ -728,6 +764,7 @@ static int linkedsemi_ve_stop_capture(struct linkedsemi_ve *lsve)
 
 static int linkedsemi_bo_realloc(struct linkedsemi_ve *lsve)
 {
+#if defined(LARGE_DMA_ALLOCATION_IS_GOOD)
 	struct ls_bo fb0;
 	struct ls_bo fb1;
 	struct ls_bo fb2;
@@ -749,6 +786,7 @@ static int linkedsemi_bo_realloc(struct linkedsemi_ve *lsve)
 	lsve->fb[1] = fb1;
 	lsve->fb[2] = fb2;
 	lsve->fb[3] = fb3;
+#endif
 
 	return 0;
 }
@@ -1687,7 +1725,7 @@ static irqreturn_t linkedsemi_video_isr(int irq, void *data)
 
 	if (status & INTR_LINE_MEET) {
 		atomic64_inc(&lsve->line_meet_counter);
-		v4l2_dbg(3, debug, &lsve->v4l2_dev, "LINEMEET INT: %llu\n",
+		v4l2_dbg(2, debug, &lsve->v4l2_dev, "LINEMEET INT: %llu\n",
 			atomic64_read(&lsve->line_meet_counter));
 	}
 
@@ -1786,7 +1824,7 @@ static int linkedsemi_video_get_default_parameters(struct linkedsemi_ve *lsve)
 	int ret;
 
 	/* default format & boot resolution etc */
-	if (0) {
+	if (modenum) {
 		bvm->hback_porch = 148;
 		bvm->hfront_porch = 88;
 		bvm->hsync = 44;
@@ -2109,6 +2147,8 @@ static int linkedsemi_jpeg_driver_probe(struct platform_device *pdev)
 		dev_err(dev, "No IRQ resource\n");
 		return lsve->irq;
 	}
+
+	dev_info(dev, "IRQ: %d\n", lsve->irq);
 
 	/* Register IRQ handler */
 	ret = devm_request_threaded_irq(dev,

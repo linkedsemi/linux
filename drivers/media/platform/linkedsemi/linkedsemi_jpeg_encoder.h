@@ -26,8 +26,10 @@
 
 #define LINKEDEMI_VIDEO_DRIVER_NAME     "linkedsemi-video"
 
-// #define LS_JPEG_HEADER_SEPERATE_DQT    1
-// #define LS_JPEG_HEADER_DUMP            1
+// #define LS_JPEG_HEADER_SEPERATE_DQT     1
+// #define LS_JPEG_HEADER_DUMP             1
+// #define  LARGE_DMA_ALLOCATION_IS_GOOD   1
+#define  LINKEDSEMI_VSYNC_OFFSET           9
 
 #define LS_JPEG_HEADER_COM_LEN             (2 + 2 + 13)
 
@@ -87,6 +89,7 @@ struct linkedsemi_ve_hw_funcs {
 	void (*dump_htable)(struct linkedsemi_ve *lsve);
 	void (*kickoff)(struct linkedsemi_ve *lsve);
 	void (*reset)(struct linkedsemi_ve *lsve);
+	void (*modeset)(struct linkedsemi_ve *lsve);
 
 	u32 (*vpn_rreg32)(struct linkedsemi_ve *lsve, u32 offset);
 	void (*vpn_wreg32)(struct linkedsemi_ve *lsve, u32 offset, u32 val);

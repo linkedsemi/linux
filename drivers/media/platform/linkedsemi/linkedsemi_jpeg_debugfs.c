@@ -7,8 +7,9 @@
 #include "linkedsemi_jpeg_encoder.h"
 
 extern unsigned int debug;
-/* self test purpose */
+extern unsigned int enable_on_start;
 
+/* selftest and debug purpose */
 
 int linkedsemi_video_modeset(struct linkedsemi_ve *lsve, struct video_mode *vm)
 {
@@ -23,7 +24,6 @@ int linkedsemi_video_modeset(struct linkedsemi_ve *lsve, struct video_mode *vm)
 	u32 href_start = hsync_end + vm->hback_porch;
 	// 1 + 128 + 88 + 800 = 1027 = 0x3f9
 	u32 href_end = href_start + vm->hactive;
-
 	u32 in_s_res;
 	u32 out_s_res;
 
@@ -32,17 +32,12 @@ int linkedsemi_video_modeset(struct linkedsemi_ve *lsve, struct video_mode *vm)
 
 	lsve->hwfuncs->otc_disable(lsve);
 
-
 	// 0x420 = 1056, 0x274 = 628
 	linkedsemi_vpn_wreg32(lsve, 0x0c0c, (vtotal << 16) | htotal);
 
 	// HSYNC end:start = 128 + 1 | 0 + 1 = 0x81 << 16 | 0x01
 	linkedsemi_vpn_wreg32(lsve, 0x0c38, (hsync_end << 16) | hsync_start);
 	linkedsemi_vpn_wreg32(lsve, 0x0c3c, (href_end << 16) | href_start);
-
-	v4l2_dbg(1, debug, &lsve->v4l2_dev,
-		 "hsync start: %u, hsync end: %u, hactive start: %u, hactive end: %u\n",
-		 hsync_start, hsync_end, href_start, href_end);
 
 	u32 vsync_start = 0;
 	// 0 + 4
@@ -52,21 +47,30 @@ int linkedsemi_video_modeset(struct linkedsemi_ve *lsve, struct video_mode *vm)
 	// 0 + 4 + 23 + 600 = 627 = 0x273
 	u32 vref_end = vref_start + vm->vactive;
 
+	v4l2_dbg(1, debug, &lsve->v4l2_dev,
+		 "hsync start: %u, hsync end: %u, hactive start: %u, hactive end: %u\n",
+		 hsync_start, hsync_end, href_start, href_end);
+
+	v4l2_dbg(1, debug, &lsve->v4l2_dev,
+		 "vsync start: %u, vsync end: %u, vactive start: %u, vactive end: %u\n",
+		 vsync_start, vsync_end, vref_start, vref_end);
+
 	// HREF     end       :   start
 	// 800 + 88 + 128 + 1 : 88 + 128 + 1 = 1017 : 217
 	// 0x3f9 << 16        :  0xd9
 	// linkedsemi_vpn_wreg32(lsve, 0x0c3c, 0x03f900d9);
 
-#if 1
 	// linkedsemi_vpn_wreg32(lsve, 0x0c44, 0x00040000);
 	// linkedsemi_vpn_wreg32(lsve, 0x0c4c, 0x0273001b);
 	linkedsemi_vpn_wreg32(lsve, 0x0c44, (vsync_end << 16) | vsync_start);
-	linkedsemi_vpn_wreg32(lsve, 0x0c4c, (vref_end << 16) | vref_start);
-#else
-	linkedsemi_vpn_wreg32(lsve, 0x0c44, 0x00050001);
 
-	// VREF : 23 + 4 : 600 + 23 + 4 = 27 : 627
-	linkedsemi_vpn_wreg32(lsve, 0x0c4c, 0x02730017);
+#if defined(LINKEDSEMI_VSYNC_OFFSET)
+	u32 vref = ((vref_end - LINKEDSEMI_VSYNC_OFFSET) << 16) |
+		    (vref_start - LINKEDSEMI_VSYNC_OFFSET);
+
+	linkedsemi_vpn_wreg32(lsve, 0x0c4c, vref);
+#else
+	linkedsemi_vpn_wreg32(lsve, 0x0c4c, (vref_end << 16) | vref_start);
 #endif
 
 	linkedsemi_vpn_wreg32(lsve, 0x0ca0, 0x00000031);
@@ -106,6 +110,15 @@ int linkedsemi_video_modeset(struct linkedsemi_ve *lsve, struct video_mode *vm)
 	linkedsemi_vpn_wreg32(lsve, 0x1c5c, 0xc1fff31f); //cap
 	linkedsemi_vpn_wreg32(lsve, 0x1c34, 0xc0808080); //regen /vs latch /pat
 
+	if (enable_on_start) {
+		lsve->hwfuncs->config_rdma(lsve, 0xC0000000);
+	} else {
+#if defined(LARGE_DMA_ALLOCATION_IS_GOOD)
+		lsve->hwfuncs->config_rdma(lsve, lsve->fb[lsve->fb_id].daddr);
+#else
+		lsve->hwfuncs->config_rdma(lsve, 0xC0000000);
+#endif
+	}
 
 	lsve->hwfuncs->otc_enable(lsve);
 
@@ -196,6 +209,7 @@ static const struct file_operations linkedsemi_video_info_fops = {
 static int linkedsemi_lsve_man_op_show(struct seq_file *m, void *data)
 {
 	seq_puts(m, "reset: reset the jpeg encoder\n");
+	seq_puts(m, "modeset: redo the modeset\n");
 	seq_puts(m, "flip: flip src fb buffer\n");
 	seq_puts(m, "random: do a random draw on src fb buffer\n");
 	seq_puts(m, "stop: stop the jpeg ip core\n");
@@ -235,22 +249,33 @@ static ssize_t linkedsemi_lsve_man_op_write(struct file *file,
 			lsve->fb_id = 0;
 
 		lsve->hwfuncs->config_rdma(lsve, lsve->fb[lsve->fb_id].daddr);
-	}
-
-	if (sysfs_streq(buf, "random"))
+	} else if (sysfs_streq(buf, "random")) {
 		ls_bo_draw_random(&lsve->fb[lsve->fb_id]);
-
-	if (sysfs_streq(buf, "stop")) {
+	} else if (sysfs_streq(buf, "stop")) {
 		pfns->turn_off(lsve);
-	}
-
-	if (sysfs_streq(buf, "start")) {
+	} else if (sysfs_streq(buf, "start")) {
 		pfns->turn_on(lsve);
-	}
-
-	if (sysfs_streq(buf, "reset")) {
+	} else if (sysfs_streq(buf, "reset")) {
 		/* should meant soft reset  */
 		pfns->reset(lsve);
+	} else if (sysfs_streq(buf, "modeset")) {
+		pfns->modeset(lsve);
+	} else if (sysfs_streq(buf, "clear")) {
+		struct resource *pr = &lsve->memres;
+		int size = lsve->width * lsve->height * 4;
+		void __iomem *base = ioremap(pr->start, size * 2);
+
+		memset_io(base, 0, size);
+		memset_io(base + size, 0xFF, size);
+
+		iounmap(base);
+	} else if (sysfs_streq(buf, "draw")) {
+		struct resource *pr = &lsve->memres;
+		int size = lsve->width * lsve->height * 4;
+		void __iomem *base = ioremap(pr->start + 0x3000000, size);
+
+		linkedsemi_debug_draw_square(base, lsve->width, lsve->height);
+		iounmap(base);
 	}
 
 	return len;

@@ -88,6 +88,11 @@ void ls_bo_draw_s(struct ls_bo *bo, unsigned int w, unsigned int h,
 
 void ls_bo_draw_random(struct ls_bo *bo);
 
+void linkedsemi_debug_draw_square(
+	unsigned int *base,
+	unsigned int w,
+	unsigned int h);
+
 void ls_bo_dump(struct ls_bo *bo, unsigned int from, unsigned int size);
 
 #endif
