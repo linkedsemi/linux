@@ -199,6 +199,8 @@ config GPIO_LINKEDSEMI_SGPIO
 	  This driver can also be built as a module. If so, the module will
 	  be called linkedsemi-sgpio.
 
+source "drivers/gpio/linkedsemi/Kconfig"
+
 config GPIO_ATH79
 	tristate "Atheros AR71XX/AR724X/AR913X GPIO support"
 	default y if ATH79

@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: GPL-2.0-only
+config GPIO_LINKEDSEMI
+	tristate "LinkedSemi LS2010 GPIO support"
+	depends on OF_GPIO
+	depends on ARCH_LINKEDSEMI || COMPILE_TEST
+	help
+	  Say yes here to support GPIO on the LinkedSemi LS2010 SoC.

@@ -415,6 +415,8 @@ static const char * const stmmac_gmac4_compats[] = {
 	"snps,dwmac-5.20",
 	"snps,dwmac-5.30a",
 	"linkedsemi,dwmac-5.20",
+	"linkedsemi,ls2010-dwmac-rgmii",
+	"linkedsemi,ls2010-dwmac-sgmii",
 	NULL
 };
 
