@@ -52,22 +52,14 @@
 &i2c13 { status = "okay"; };
 &i2c14 { status = "okay"; };
 &i2c15 { status = "okay"; };
-&i3c0 { status = "okay"; };
-&i3c1 { status = "okay"; };
-&i3c2 { status = "okay"; };
-&i3c3 { status = "okay"; };
-&i3c4 { status = "okay"; };
-&i3c5 { status = "okay"; };
-&i3c6 { status = "okay"; };
-&i3c7 { status = "okay"; };
-&i3c8 { status = "okay"; };
-&i3c9 { status = "okay"; };
-&i3c10 { status = "okay"; };
-&i3c11 { status = "okay"; };
-&i3c12 { status = "okay"; };
-&i3c13 { status = "okay"; };
-&i3c14 { status = "okay"; };
-&i3c15 { status = "okay"; };
+&i3c0 {
+	status = "okay";
+	i3c-scl-hz = <12500000>;
+	i2c-scl-hz = <1000000>;
+	linkedsemi,sclh-ns = <100>;
+};
+
+/* I3C0: L0/L1 (HVI3C, 3.3V) loopback target */
 &sgmii0 { status = "okay"; };
 // &xhci0 { status = "okay"; };
 // &emmc { status = "okay"; };
