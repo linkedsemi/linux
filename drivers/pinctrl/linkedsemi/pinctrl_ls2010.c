@@ -30,6 +30,8 @@
 #define LS_ANA_FUNC1_AABBCCDD_EN	0x3C
 #define LS_ANA_PAD_IE_7			0x150
 #define LS_ANA_PAD_IE_MNOP		0x140
+#define LS_ANA_PAD_IE_2			0x13C
+#define LS_ANA_PAD_IE_5			0x148
 
 #define LS_PAD_IE_ABCD			0x134
 
@@ -2722,6 +2724,24 @@ fwspi_fallback:
 		else
 			val &= ~BIT(grp->i2c_mux_bit);
 		writel(val, priv->base + reg);
+	}
+
+	if (!strncmp(fn->name, "i2c", 3)) {
+		unsigned int bus = 0;
+		const char *p = fn->name + 3;
+		u32 val;
+
+		while (*p >= '0' && *p <= '9')
+			bus = bus * 10 + (*p++ - '0');
+		if (bus <= 11) {
+			val = readl(priv->base + LS_ANA_PAD_IE_5);
+			writel(val | (3u << (2 * bus + 8)),
+			       priv->base + LS_ANA_PAD_IE_5);
+		} else {
+			val = readl(priv->base + LS_ANA_PAD_IE_2);
+			writel(val | (3u << (2 * (bus - 12))),
+			       priv->base + LS_ANA_PAD_IE_2);
+		}
 	}
 
 	if (!strcmp(fn->name, "rgmii0")) {

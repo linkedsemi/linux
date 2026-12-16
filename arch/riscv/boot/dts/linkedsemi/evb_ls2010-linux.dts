@@ -36,14 +36,18 @@
 &spi2 { status = "okay"; };
 &rtc0 { status = "okay"; };
 &caseopen { status = "okay"; };
-&i2c0 { status = "okay"; };
+&i2c0 {
+	status = "okay";
+	ipmb@10 { status = "disabled"; };
+	mctp@30 { status = "disabled"; };
+};
 &i2c1 { status = "okay"; };
 &i2c2 { status = "okay"; };
 &i2c3 { status = "okay"; };
 &i2c4 { status = "okay"; };
 &i2c5 { status = "okay"; };
 &i2c6 { status = "okay"; };
-&i2c7 { status = "okay"; };
+&i2c7 { status = "disabled"; };
 &i2c8 { status = "okay"; };
 &i2c9 { status = "okay"; };
 &i2c10 { status = "okay"; };
