@@ -24,9 +24,6 @@
 #define LS_GPIO_OE		0x0ec
 #define LS_GPIO_I		0x110
 #define LS_GPIO_IE		0x134
-#define LS_GPIO_ODE		0x17c
-#define LS_GPIO_PU_BASE		0x1a0
-#define LS_GPIO_PD_BASE		0x1cc
 
 #define LS_INTR_SEL		0x2d0
 #define LS_INTR0_MSK_BASE	0x2d4
@@ -78,24 +75,6 @@
 #define LS_GPIO_NR_GROUPS	9
 #define LS_GPIO_NPINS		254
 
-#define LS_GRP2_PU_IL		0x1a8
-#define LS_GRP2_PU_J		0x1ac
-#define LS_GRP2_PU_K		0x1b0
-#define LS_PU_GRP2_EXTRA	2
-
-struct ls_grp2_pu_map {
-	u8 bit_start;
-	u8 bit_end;
-	u32 reg;
-	u8 reg_bit_start;
-};
-
-static const struct ls_grp2_pu_map ls_grp2_pu_table[] = {
-	{  0,  8, LS_GRP2_PU_IL, 0 },
-	{  8, 16, LS_GRP2_PU_J,  0 },
-	{ 16, 24, LS_GRP2_PU_K,  0 },
-	{ 24, 32, LS_GRP2_PU_IL, 8 },
-};
 
 struct ls_gpio_group {
 	u8 base;
@@ -304,57 +283,6 @@ static int ls_gpio_get_direction(struct gpio_chip *gc, unsigned int offset)
 	return GPIO_LINE_DIRECTION_IN;
 }
 
-static u32 ls_pu_reg(unsigned int offset)
-{
-	unsigned int grp, bit;
-
-	ls_pin_to_group(offset, &grp, &bit);
-
-	if (grp == 2) {
-		unsigned int i;
-
-		for (i = 0; i < ARRAY_SIZE(ls_grp2_pu_table); i++) {
-			if (bit >= ls_grp2_pu_table[i].bit_start &&
-			    bit < ls_grp2_pu_table[i].bit_end)
-				return ls_grp2_pu_table[i].reg;
-		}
-
-		return LS_GRP2_PU_IL;
-	}
-
-	if (grp <= 1)
-		return LS_GPIO_PU_BASE + grp * LS_GRP_STRIDE;
-
-	return LS_GPIO_PU_BASE + (grp + LS_PU_GRP2_EXTRA) * LS_GRP_STRIDE;
-}
-
-static u32 ls_pd_reg(unsigned int offset)
-{
-	unsigned int grp, bit;
-
-	ls_pin_to_group(offset, &grp, &bit);
-	return LS_GPIO_PD_BASE + grp * LS_GRP_STRIDE;
-}
-
-static unsigned int ls_pu_bit(unsigned int offset)
-{
-	unsigned int grp, bit;
-
-	ls_pin_to_group(offset, &grp, &bit);
-
-	if (grp == 2) {
-		unsigned int i;
-
-		for (i = 0; i < ARRAY_SIZE(ls_grp2_pu_table); i++) {
-			if (bit >= ls_grp2_pu_table[i].bit_start &&
-			    bit < ls_grp2_pu_table[i].bit_end)
-				return (bit - ls_grp2_pu_table[i].bit_start) +
-				       ls_grp2_pu_table[i].reg_bit_start;
-		}
-		return bit;
-	}
-	return bit;
-}
 
 static int ls_exti_set_debounce(struct ls_gpio *lg, unsigned int offset,
 				unsigned int usec);
@@ -363,55 +291,13 @@ static int ls_gpio_set_config(struct gpio_chip *gc, unsigned int offset,
 			      unsigned long config)
 {
 	struct ls_gpio *lg = container_of(gc, struct ls_gpio, gc);
-	enum pin_config_param param = pinconf_to_config_param(config);
-	unsigned int grp, bit, pbit;
-	unsigned long flags;
-	u32 pu_reg, pd_reg;
 
-	ls_pin_to_group(offset, &grp, &bit);
-	pu_reg = ls_pu_reg(offset);
-	pd_reg = ls_pd_reg(offset);
-	pbit = ls_pu_bit(offset);
-
-	raw_spin_lock_irqsave(&lg->lock, flags);
-
-	switch (param) {
-	case PIN_CONFIG_BIAS_PULL_UP:
-		ls_rmw(lg, pd_reg, BIT(bit), 0);
-		ls_rmw(lg, pu_reg, 0, BIT(pbit));
-		break;
-	case PIN_CONFIG_BIAS_PULL_DOWN:
-		ls_rmw(lg, pu_reg, BIT(pbit), 0);
-		ls_rmw(lg, pd_reg, 0, BIT(bit));
-		break;
-	case PIN_CONFIG_BIAS_DISABLE:
-		ls_rmw(lg, pu_reg, BIT(pbit), 0);
-		ls_rmw(lg, pd_reg, BIT(bit), 0);
-		break;
-	case PIN_CONFIG_DRIVE_OPEN_DRAIN:
-	case PIN_CONFIG_DRIVE_PUSH_PULL:
-		if (param == PIN_CONFIG_DRIVE_OPEN_DRAIN)
-			ls_rmw(lg, ls_grp_reg(LS_GPIO_ODE, grp), 0, BIT(bit));
-		else
-			ls_rmw(lg, ls_grp_reg(LS_GPIO_ODE, grp), BIT(bit), 0);
-		break;
-	case PIN_CONFIG_DRIVE_STRENGTH:
-		raw_spin_unlock_irqrestore(&lg->lock, flags);
+	if (pinconf_to_config_param(config) != PIN_CONFIG_INPUT_DEBOUNCE)
 		return -ENOTSUPP;
-	case PIN_CONFIG_INPUT_DEBOUNCE:
 
-		raw_spin_unlock_irqrestore(&lg->lock, flags);
-		return ls_exti_set_debounce(lg, offset,
-					    pinconf_to_config_argument(config));
-	default:
-		raw_spin_unlock_irqrestore(&lg->lock, flags);
-		return -ENOTSUPP;
-	}
-
-	raw_spin_unlock_irqrestore(&lg->lock, flags);
-	return 0;
+	return ls_exti_set_debounce(lg, offset,
+				    pinconf_to_config_argument(config));
 }
-
 struct ls_exti_block {
 	u16		base;
 	const char	*name;

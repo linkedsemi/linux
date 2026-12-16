@@ -3,7 +3,6 @@
 #include <linux/bits.h>
 #include <linux/device.h>
 #include <linux/io.h>
-#include <linux/linkedsemi/jtagms-mux.h>
 #include <linux/kconfig.h>
 #include <linux/kernel.h>
 #include <linux/module.h>
@@ -21,33 +20,13 @@
 
 #include "../pinctrl-utils.h"
 
-#define LS_FUNC1_JTAGMS_EN	0x40
-#define LS_FUNC2_JTAGMS_EN	0x64
-#define LS_JTAGMS_PINS		5
-#define LS_JTAGMS_MASK		GENMASK(4, 0)
 
-#define LS_ANA_SPI_CLK_CFG		0x34
-#define LS_ANA_FUNC1_AABBCCDD_EN	0x3C
-#define LS_ANA_PAD_IE_7			0x150
-#define LS_ANA_PAD_IE_MNOP		0x140
 #define LS_ANA_PAD_IE_2			0x13C
 #define LS_ANA_PAD_IE_5			0x148
 
 #define LS_PAD_IE_ABCD			0x134
 
-#define LS_CPU1_CLK_EN			0x4C
-#define LS_CPU1_SSI_CLK_CG0		0x54
-#define LS_CPU1_SOFT_RST_N_REG0		0x84
-#define LS_CPU1_SOFT_RST_N_REG0_CLR	0x88
-#define LS_CPU1_SOFT_FWSPI_SS_IN_N	0x1A8
-#define LS_CPU1_SOFT_FWSPI_OSCLK_INV	0x1AC
 
-#define LS_CPU0_AHB_GATE		0x190
-#define LS_CPU0_AXI_GATE		0x194
-#define LS_CPU0_AHB_TOP_RST_N		0x158
-#define LS_CPU0_AHB_TOP_RST_N_CLR	0x15C
-#define LS_CPU0_PLL_TOP_RST_N		0x160
-#define LS_CPU0_PLL_TOP_RST_N_CLR	0x164
 
 #define LS_NUM_PINS		254
 
@@ -129,16 +108,12 @@ struct ls_pin_function {
 struct ls_pinctrl {
 	void __iomem *base;
 	struct device *dev;
-	void __iomem *cpu1_sys_base;
-	void __iomem *cpu0_sys_base;
 
 	u8 prx;
 	bool prx_valid;
 	u32 ptx;
 
-	u8 spi_ctrl_done;
 
-	spinlock_t jtagms_lock;
 
 	spinlock_t pin_lock;
 	DECLARE_BITMAP(pin_owned, LS_NUM_PINS);
@@ -388,11 +363,11 @@ static const struct pinctrl_pin_desc ls_pins[LS_NUM_PINS] = {
 
 	LS_PIN_4(ff, "gpioff", 237),
 
-	PINCTRL_PIN(241, "jtagms0"),
-	PINCTRL_PIN(242, "jtagms1"),
-	PINCTRL_PIN(243, "jtagms2"),
-	PINCTRL_PIN(244, "jtagms3"),
-	PINCTRL_PIN(245, "jtagms4"),
+	PINCTRL_PIN(241, "jtag0"),
+	PINCTRL_PIN(242, "jtag1"),
+	PINCTRL_PIN(243, "jtag2"),
+	PINCTRL_PIN(244, "jtag3"),
+	PINCTRL_PIN(245, "jtag4"),
 
 	LS_PIN_8(aio, "aio", 246),
 };
@@ -413,46 +388,6 @@ static u32 ls_pu_reg_by_idx(unsigned int pu_idx)
 	return 0x1a0 + pu_idx * 0x4;
 }
 
-static const unsigned int ls_jtagms_pins[] = { 241, 242, 243, 244, 245 };
-
-static const struct ls_pin_data ls_jtagms_mux_gpio[] = {
-	{ .func = 1, .reg_idx = 8, .bit = 0 },
-	{ .func = 1, .reg_idx = 8, .bit = 1 },
-	{ .func = 1, .reg_idx = 8, .bit = 2 },
-	{ .func = 1, .reg_idx = 8, .bit = 3 },
-	{ .func = 1, .reg_idx = 8, .bit = 4 },
-};
-static const struct ls_pin_data ls_jtagms_mux_mjtag[] = {
-	{ .func = 2, .reg_idx = 8, .bit = 0 },
-	{ .func = 2, .reg_idx = 8, .bit = 1 },
-	{ .func = 2, .reg_idx = 8, .bit = 2 },
-	{ .func = 2, .reg_idx = 8, .bit = 3 },
-	{ .func = 2, .reg_idx = 8, .bit = 4 },
-};
-
-static const struct ls_pingroup ls_jtagms_gpio_group = {
-	.name = "jtagms_gpio",
-	.pins = ls_jtagms_pins,
-	.npins = ARRAY_SIZE(ls_jtagms_pins),
-	.mux = ls_jtagms_mux_gpio,
-	.nmux = ARRAY_SIZE(ls_jtagms_mux_gpio),
-	.i2c_mux_bit = 0xff,
-};
-static const struct ls_pingroup ls_jtagms_mjtag_group = {
-	.name = "jtagms_mjtag",
-	.pins = ls_jtagms_pins,
-	.npins = ARRAY_SIZE(ls_jtagms_pins),
-	.mux = ls_jtagms_mux_mjtag,
-	.nmux = ARRAY_SIZE(ls_jtagms_mux_mjtag),
-	.i2c_mux_bit = 0xff,
-};
-
-static const struct ls_pingroup ls_jtagms_idle_group = {
-	.name = "jtagms_idle",
-	.pins = ls_jtagms_pins,
-	.npins = ARRAY_SIZE(ls_jtagms_pins),
-	.i2c_mux_bit = 0xff,
-};
 
 static const unsigned int ls_i2c0_scl_pins[] = { 164 };
 static const unsigned int ls_i2c0_sda_pins[] = { 165 };
@@ -1465,9 +1400,6 @@ static const struct ls_pingroup ls_pad_uart31_tx_group =
 #undef LS_UART_GROUP
 
 static const struct ls_pingroup *ls_pingroups[] = {
-	&ls_jtagms_gpio_group,
-	&ls_jtagms_mjtag_group,
-	&ls_jtagms_idle_group,
 	&ls_i2c0_scl_group,
 	&ls_i2c0_sda_group,
 	&ls_i2c0_scl1_group,
@@ -1636,9 +1568,6 @@ static const struct ls_pingroup *ls_pingroups[] = {
 	&ls_tach14_group,	&ls_tach15_group,
 };
 
-static const char * const ls_gpio_func_groups[] = { "jtagms_gpio" };
-static const char * const ls_mjtag_func_groups[] = { "jtagms_mjtag" };
-static const char * const ls_jtagms_idle_func_groups[] = { "jtagms_idle" };
 static const char * const ls_i2c0_func_groups[] = {
 	"i2c0_scl", "i2c0_sda", "i2c0_scl1", "i2c0_sda1",
 };
@@ -1878,24 +1807,6 @@ static const char * const ls_tach14_func_groups[] = { "tach14" };
 static const char * const ls_tach15_func_groups[] = { "tach15" };
 
 static const struct ls_pin_function ls_functions[] = {
-	{
-		.name = "gpio",
-		.groups = ls_gpio_func_groups,
-		.ngroups = ARRAY_SIZE(ls_gpio_func_groups),
-		.ip = -1,
-	},
-	{
-		.name = "mjtag",
-		.groups = ls_mjtag_func_groups,
-		.ngroups = ARRAY_SIZE(ls_mjtag_func_groups),
-		.ip = -1,
-	},
-	{
-		.name = "jtagms_idle",
-		.groups = ls_jtagms_idle_func_groups,
-		.ngroups = ARRAY_SIZE(ls_jtagms_idle_func_groups),
-		.ip = -1,
-	},
 	{
 		.name = "i2c0",
 		.groups = ls_i2c0_func_groups,
@@ -2476,46 +2387,7 @@ static void ls_console_probe(struct ls_pinctrl *priv)
 			priv->ptx |= BIT(pad);
 }
 
-static void ls_spi_ctrl_init_for(struct ls_pinctrl *priv,
-				  const char *func_name);
 
-static int ls_jtagms_write(struct ls_pinctrl *priv, u32 mask, u32 set1,
-			   u32 set2)
-{
-	unsigned long flags;
-	u32 old_v1, old_v2, v1, v2;
-	int ret = 0;
-
-	if (!mask || (mask & ~LS_JTAGMS_MASK) || ((set1 | set2) & ~mask))
-		return -EINVAL;
-
-	spin_lock_irqsave(&priv->jtagms_lock, flags);
-
-	old_v1 = readl(priv->base + LS_FUNC1_JTAGMS_EN);
-	old_v2 = readl(priv->base + LS_FUNC2_JTAGMS_EN);
-	v1 = old_v1 & ~mask;
-	v2 = old_v2 & ~mask;
-
-	writel(v1, priv->base + LS_FUNC1_JTAGMS_EN);
-	writel(v2, priv->base + LS_FUNC2_JTAGMS_EN);
-
-	if (set1)
-		writel(v1 | set1, priv->base + LS_FUNC1_JTAGMS_EN);
-	if (set2)
-		writel(v2 | set2, priv->base + LS_FUNC2_JTAGMS_EN);
-
-	if (readl(priv->base + LS_FUNC1_JTAGMS_EN) != (v1 | set1) ||
-	    readl(priv->base + LS_FUNC2_JTAGMS_EN) != (v2 | set2)) {
-		dev_warn(priv->dev,
-			 "JTAGMS enable readback mismatch, rolling back\n");
-		writel(old_v1, priv->base + LS_FUNC1_JTAGMS_EN);
-		writel(old_v2, priv->base + LS_FUNC2_JTAGMS_EN);
-		ret = -EIO;
-	}
-
-	spin_unlock_irqrestore(&priv->jtagms_lock, flags);
-	return ret;
-}
 
 static int ls_set_mux(struct pinctrl_dev *pctldev,
 		      unsigned int function_selector,
@@ -2541,7 +2413,6 @@ static int ls_set_mux(struct pinctrl_dev *pctldev,
 	if (!owned)
 		return -EINVAL;
 
-	ls_spi_ctrl_init_for(priv, fn->name);
 
 	if (fn->ip >= 0) {
 
@@ -2604,89 +2475,7 @@ static int ls_set_mux(struct pinctrl_dev *pctldev,
 		return 0;
 	}
 
-	if (grp == &ls_jtagms_mjtag_group) {
-#if IS_REACHABLE(CONFIG_JTAG)
-		enum jtagms_owner owner = jtagms_bank_owner();
 
-		if (owner != JTAGMS_OWNER_NONE && owner != JTAGMS_OWNER_MJTAG1)
-			return -EBUSY;
-#endif
-		return ls_jtagms_write(priv, LS_JTAGMS_MASK, 0,
-				       LS_JTAGMS_MASK);
-	}
-	if (grp == &ls_jtagms_gpio_group) {
-#if IS_REACHABLE(CONFIG_JTAG)
-		enum jtagms_owner owner = jtagms_bank_owner();
-
-		if (owner != JTAGMS_OWNER_NONE && owner != JTAGMS_OWNER_GPIO_JTAG)
-			return -EBUSY;
-#endif
-		return ls_jtagms_write(priv, LS_JTAGMS_MASK, LS_JTAGMS_MASK,
-				       0);
-	}
-	if (grp == &ls_jtagms_idle_group) {
-#if IS_REACHABLE(CONFIG_JTAG)
-		if (jtagms_bank_owner() != JTAGMS_OWNER_NONE)
-			return -EBUSY;
-#endif
-		return ls_jtagms_write(priv, LS_JTAGMS_MASK, 0, 0);
-	}
-
-	if (grp == &ls_fwspi_group) {
-		void __iomem *cpu1 = priv->cpu1_sys_base;
-		void __iomem *cpu0 = priv->cpu0_sys_base;
-		u32 val;
-
-		if (!cpu1 || !cpu0) {
-			dev_warn(priv->dev,
-				 "FWSPI: cpu1/cpu0 syscon not mapped, fallback to per-pin mux\n");
-			goto fwspi_fallback;
-		}
-
-		val = readl(cpu1 + LS_CPU1_CLK_EN);
-		writel(val | BIT(0), cpu1 + LS_CPU1_CLK_EN);
-
-		val = readl(cpu0 + LS_CPU0_AHB_GATE);
-		writel(val | 0x4003, cpu0 + LS_CPU0_AHB_GATE);
-
-		val = readl(cpu0 + LS_CPU0_AXI_GATE);
-		writel(val | 0x400000, cpu0 + LS_CPU0_AXI_GATE);
-
-		val = readl(cpu1 + LS_CPU1_SSI_CLK_CG0);
-		writel(val | BIT(0), cpu1 + LS_CPU1_SSI_CLK_CG0);
-
-		val = readl(cpu1 + LS_CPU1_SOFT_RST_N_REG0_CLR);
-		writel(val | BIT(6), cpu1 + LS_CPU1_SOFT_RST_N_REG0_CLR);
-		val = readl(cpu1 + LS_CPU1_SOFT_RST_N_REG0);
-		writel(val | BIT(6), cpu1 + LS_CPU1_SOFT_RST_N_REG0);
-
-		val = readl(cpu0 + LS_CPU0_AHB_TOP_RST_N_CLR);
-		writel(val | BIT(3), cpu0 + LS_CPU0_AHB_TOP_RST_N_CLR);
-		val = readl(cpu0 + LS_CPU0_AHB_TOP_RST_N);
-		writel(val | BIT(3), cpu0 + LS_CPU0_AHB_TOP_RST_N);
-
-		val = readl(cpu0 + LS_CPU0_PLL_TOP_RST_N_CLR);
-		writel(val | BIT(5), cpu0 + LS_CPU0_PLL_TOP_RST_N_CLR);
-		val = readl(cpu0 + LS_CPU0_PLL_TOP_RST_N);
-		writel(val | BIT(5), cpu0 + LS_CPU0_PLL_TOP_RST_N);
-
-		val = readl(cpu1 + LS_CPU1_SOFT_FWSPI_SS_IN_N);
-		writel(val | BIT(0), cpu1 + LS_CPU1_SOFT_FWSPI_SS_IN_N);
-		val = readl(cpu1 + LS_CPU1_SOFT_FWSPI_OSCLK_INV);
-		writel(val & ~BIT(0), cpu1 + LS_CPU1_SOFT_FWSPI_OSCLK_INV);
-
-		val = readl(priv->base + LS_ANA_FUNC1_AABBCCDD_EN);
-		writel(val | 0x000F3F00, priv->base + LS_ANA_FUNC1_AABBCCDD_EN);
-
-		val = readl(priv->base + LS_ANA_SPI_CLK_CFG);
-		writel(val | 0xC0, priv->base + LS_ANA_SPI_CLK_CFG);
-
-		val = readl(priv->base + LS_ANA_PAD_IE_7);
-		writel(val | 0x000F3000, priv->base + LS_ANA_PAD_IE_7);
-		return 0;
-	}
-
-fwspi_fallback:
 
 	for (i = 0; i < grp->nmux; i++) {
 		const struct ls_pin_data *pd = &grp->mux[i];
@@ -2801,7 +2590,6 @@ static int ls_gpio_request_enable(struct pinctrl_dev *pctldev,
 	unsigned long flags;
 	u32 val;
 	int n;
-	int rc;
 
 	pad = ls_pad_lookup(pin);
 	if (!pad)
@@ -2814,38 +2602,15 @@ static int ls_gpio_request_enable(struct pinctrl_dev *pctldev,
 	}
 	spin_unlock_irqrestore(&priv->pin_lock, flags);
 
-	if (pad->pad_group == 8 && pad->bit < 5) {
-
-	#if IS_REACHABLE(CONFIG_JTAG)
-		if (jtagms_bank_owner() != JTAGMS_OWNER_NONE &&
-		    jtagms_bank_owner() != JTAGMS_OWNER_GPIO_JTAG) {
-			rc = -EBUSY;
-			goto err_release;
-		}
-	#endif
-
-		rc = ls_jtagms_write(priv, BIT(pad->bit), BIT(pad->bit), 0);
-		if (rc)
-			goto err_release;
+	if (pad->pad_group == 8)
 		return 0;
-	} else if (pad->pad_group == 8) {
-
-		return 0;
-	}
 
 	for (n = 1; n <= 5; n++) {
 		val = readl(priv->base + LS_FUNC_REG(n, pad->pad_group));
 		val &= ~BIT(pad->bit);
 		writel(val, priv->base + LS_FUNC_REG(n, pad->pad_group));
 	}
-
 	return 0;
-
-err_release:
-	spin_lock_irqsave(&priv->pin_lock, flags);
-	clear_bit(pin, priv->pin_owned);
-	spin_unlock_irqrestore(&priv->pin_lock, flags);
-	return rc;
 }
 
 static const struct pinmux_ops ls_pinmux_ops = {
@@ -3124,93 +2889,6 @@ static struct pinctrl_desc ls_pinctrl_desc = {
 	.owner = THIS_MODULE,
 };
 
-struct ls_spi_ctrl_map {
-	const char *name;
-	u16 deglitch;
-	u8  ahb_bit;
-	s8  axi_bit;
-	u16 ssi_gate;
-	u8  rst_bit;
-	u8  ahb_rst_bit;
-	s8  axi_rst_bit;
-	u8  ie_bit;
-	u16 ss_in_n;
-	u16 osclk_inv;
-};
-
-static const struct ls_spi_ctrl_map ls_spi_ctrl_maps[] = {
-
-	{ "spi0", 0x58, 15, 23, 0x60, 7, 4, 6, 10, 0x1d8, 0x1dc },
-	{ "spi1", 0x64, 16, 24, 0x6c, 8, 5, 7, 18, 0x208, 0x20c },
-	{ "spi2", 0x70, 17, -1, 0x78, 9, 6, -1, 27, 0x238, 0x250 },
-};
-
-static void ls_spi_ctrl_init(struct ls_pinctrl *priv,
-			     const struct ls_spi_ctrl_map *m)
-{
-	void __iomem *cpu1 = priv->cpu1_sys_base;
-	void __iomem *cpu0 = priv->cpu0_sys_base;
-	u32 val;
-
-	if (!cpu1 || !cpu0)
-		return;
-
-	val = readl(cpu1 + m->deglitch);
-	writel(val | BIT(0), cpu1 + m->deglitch);
-
-	val = readl(cpu0 + LS_CPU0_AHB_GATE);
-	writel(val | BIT(m->ahb_bit), cpu0 + LS_CPU0_AHB_GATE);
-
-	if (m->axi_bit >= 0) {
-		val = readl(cpu0 + LS_CPU0_AXI_GATE);
-		writel(val | BIT(m->axi_bit), cpu0 + LS_CPU0_AXI_GATE);
-	}
-
-	val = readl(cpu1 + m->ssi_gate);
-	writel(val | BIT(0), cpu1 + m->ssi_gate);
-
-	val = readl(cpu1 + LS_CPU1_SOFT_RST_N_REG0_CLR);
-	writel(val | BIT(m->rst_bit), cpu1 + LS_CPU1_SOFT_RST_N_REG0_CLR);
-	val = readl(cpu1 + LS_CPU1_SOFT_RST_N_REG0);
-	writel(val | BIT(m->rst_bit), cpu1 + LS_CPU1_SOFT_RST_N_REG0);
-
-	val = readl(cpu0 + LS_CPU0_AHB_TOP_RST_N_CLR);
-	writel(val | BIT(m->ahb_rst_bit), cpu0 + LS_CPU0_AHB_TOP_RST_N_CLR);
-	val = readl(cpu0 + LS_CPU0_AHB_TOP_RST_N);
-	writel(val | BIT(m->ahb_rst_bit), cpu0 + LS_CPU0_AHB_TOP_RST_N);
-
-	if (m->axi_rst_bit >= 0) {
-		val = readl(cpu0 + LS_CPU0_PLL_TOP_RST_N_CLR);
-		writel(val | BIT(m->axi_rst_bit), cpu0 + LS_CPU0_PLL_TOP_RST_N_CLR);
-		val = readl(cpu0 + LS_CPU0_PLL_TOP_RST_N);
-		writel(val | BIT(m->axi_rst_bit), cpu0 + LS_CPU0_PLL_TOP_RST_N);
-	}
-
-	val = readl(cpu1 + m->ss_in_n);
-	writel(val | BIT(0), cpu1 + m->ss_in_n);
-
-	val = readl(cpu1 + m->osclk_inv);
-	writel(val & ~BIT(0), cpu1 + m->osclk_inv);
-
-	val = readl(priv->base + LS_ANA_PAD_IE_MNOP);
-	writel(val | BIT(m->ie_bit), priv->base + LS_ANA_PAD_IE_MNOP);
-
-	dev_dbg(priv->dev, "%s: clock gating done\n", m->name);
-}
-
-static void ls_spi_ctrl_init_for(struct ls_pinctrl *priv,
-				  const char *func_name)
-{
-	unsigned int i;
-
-	for (i = 0; i < ARRAY_SIZE(ls_spi_ctrl_maps); i++) {
-		if (!strcmp(func_name, ls_spi_ctrl_maps[i].name) &&
-		    !(priv->spi_ctrl_done & BIT(i))) {
-			ls_spi_ctrl_init(priv, &ls_spi_ctrl_maps[i]);
-			priv->spi_ctrl_done |= BIT(i);
-		}
-	}
-}
 
 static int ls_pinctrl_probe(struct platform_device *pdev)
 {
@@ -3223,7 +2901,6 @@ static int ls_pinctrl_probe(struct platform_device *pdev)
 	if (!priv)
 		return -ENOMEM;
 	priv->dev = dev;
-	spin_lock_init(&priv->jtagms_lock);
 	spin_lock_init(&priv->pin_lock);
 
 	priv->base = devm_platform_ioremap_resource(pdev, 0);
@@ -3231,13 +2908,6 @@ static int ls_pinctrl_probe(struct platform_device *pdev)
 		return dev_err_probe(dev, PTR_ERR(priv->base),
 				     "failed to map pin_mux registers\n");
 
-	priv->cpu1_sys_base = devm_ioremap(dev, 0x60500000, 0x1000);
-	if (!priv->cpu1_sys_base)
-		dev_warn(dev, "failed to map CPU1_SYS @ 0x60500000\n");
-
-	priv->cpu0_sys_base = devm_ioremap(dev, 0x01300000, 0x1000);
-	if (!priv->cpu0_sys_base)
-		dev_warn(dev, "failed to map CPU0_SYS @ 0x01300000\n");
 
 	platform_set_drvdata(pdev, priv);
 

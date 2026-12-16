@@ -63,21 +63,6 @@
 				groups = "FWSPI";
 			};
 
-			/* ============================================================
-			 * JTAG master (3.3V) — DRV-EXISTS
-			 * GPIOQ0-4 (JTAGMS bank), PB4SCUD12RNC_X pad, DVDD18_BMC.
-			 * Two functions: gpio (func1) and mjtag (func2).
-			 * func3-5 have no jtagms registers.
-			 * ============================================================ */
-			jtagms_gpio_default: jtagms-gpio-default-state {
-				function = "gpio";
-				groups = "jtagms_gpio";
-			};
-
-			mjtag_default: mjtag-default-state {
-				function = "mjtag";
-				groups = "jtagms_mjtag";
-			};
 
 			/* ============================================================
 			 * I2C2-3: GPIOV4-7 (PBCSUD16_WDDNW_3V_Y, DVDD33_SMB0)
@@ -749,7 +734,6 @@
 			/* ============================================================
 			 * MDIO2/MDC2: GPIOQ0-1 (PBCSUD16_WDDNW_3V_Y, DVDD33_BMC/FSPI)
 			 * DRV-MISSING
-			 * Shares GPIOQ0-1 with JTAGMS via different funcN.
 			 * ============================================================ */
 			mdio2_default: mdio2-default-state {
 				function = "mdio2";
@@ -758,7 +742,7 @@
 
 			/*
 			 * Summary:
-			 *   DRV-EXISTS: i2c0-1, spi0, fwspi, jtagms(gpio/mjtag),
+			 *   DRV-EXISTS: i2c0-1, spi0, fwspi,
 			 *               ip_uart0-15 (except 12)
 			 *   DRV-MISSING: i2c2-15, i3c_hv0-3, i3c4-15,
 			 *                rgmii0-1, espi0, emmc, sd0, spi1-2,

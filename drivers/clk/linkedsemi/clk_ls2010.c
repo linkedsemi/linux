@@ -3,7 +3,6 @@
 #include <linux/clk-provider.h>
 #include <linux/spinlock.h>
 #include <linux/clk.h>
-#include <linux/clkdev.h>
 #include <linux/debugfs.h>
 #include <linux/delay.h>
 #include <linux/io.h>
@@ -20,20 +19,6 @@
 
 #include <dt-bindings/clock/linkedsemi,ls2010.h>
 
-static int ls2010_register_clkdev(struct device *dev, struct clk_hw *hw,
-				  const char *name)
-{
-	int ret;
-
-	if (strlen(name) >= 16)
-		return 0;
-
-	ret = clk_hw_register_clkdev(hw, name, NULL);
-	if (ret)
-		dev_warn(dev, "failed to add clkdev for %s\n", name);
-
-	return ret;
-}
 
 #define LS2010_CLK_32K			32768UL
 #define LS2010_CLK_CPU_MAX		(1000 * HZ_PER_MHZ)
@@ -116,6 +101,7 @@ struct ls2010_clk_ctrl {
 	unsigned int reg_map_count;
 	struct device *dev;
 	void __iomem *base;
+	void __iomem *ana_base;
 	void __iomem *subgate_base;
 	bool emmc_init_done;
 	spinlock_t lock;
@@ -1355,15 +1341,6 @@ static int ls2010_mux_register(struct device *dev, const char *name,
 	if (ret)
 		return ret;
 
-	ls2010_register_clkdev(dev, *hw_out, name);
-	if (!strcmp(name, "emmc_cclk_rx_clk_mux"))
-		ls2010_register_clkdev(dev, *hw_out, "emmc_rx_mux");
-	else if (!strcmp(name, "emmc_cclk_tx_clk_mux"))
-		ls2010_register_clkdev(dev, *hw_out, "emmc_tx_mux");
-	else if (!strcmp(name, "emmc_core_clk_mux"))
-		ls2010_register_clkdev(dev, *hw_out, "emmc_core_mux");
-	else if (!strcmp(name, "emmc_tm_clk_mux"))
-		ls2010_register_clkdev(dev, *hw_out, "emmc_tm_mux");
 
 	return 0;
 }
@@ -1783,7 +1760,6 @@ static const struct {
 	{ "VPLL", LS2010_PLL_VPLL_CTL0, LS2010_PLL_VPLL_CTL1 },
 };
 
-static void __iomem *ls2010_pll_base;
 
 static int ls2010_clk_dump_show(struct seq_file *s, void *unused)
 {
@@ -1834,10 +1810,12 @@ static const struct file_operations ls2010_clk_dump_fops = {
 	.release = single_release,
 };
 
-static void ls2010_pll_read_one(unsigned int idx, struct ls2010_pll_state *st)
+static void ls2010_pll_read_one(unsigned int idx,
+				 struct ls2010_pll_state *st,
+				 void __iomem *base)
 {
-	st->ctl0 = readl(ls2010_pll_base + ls2010_pll_table[idx].ctl0_off);
-	st->ctl1 = readl(ls2010_pll_base + ls2010_pll_table[idx].ctl1_off);
+	st->ctl0 = readl(base + ls2010_pll_table[idx].ctl0_off);
+	st->ctl1 = readl(base + ls2010_pll_table[idx].ctl1_off);
 
 	if (!(st->ctl0 & LS2010_PLL_CTL0_LOCK)) {
 		st->vco_hz = 0;
@@ -1871,10 +1849,10 @@ static void ls2010_pll_read_one(unsigned int idx, struct ls2010_pll_state *st)
 
 static int ls2010_pll_debugfs_show(struct seq_file *s, void *unused)
 {
+	struct ls2010_clk_ctrl *ctrl = s->private;
 	struct ls2010_pll_state st;
 	unsigned int i;
-
-	if (!ls2010_pll_base) {
+	if (!ctrl->ana_base) {
 		seq_puts(s, "PLL registers not mapped\n");
 		return 0;
 	}
@@ -1886,7 +1864,7 @@ static int ls2010_pll_debugfs_show(struct seq_file *s, void *unused)
 	for (i = 0; i < LS2010_NR_PLLS; i++) {
 		u32 fbdiv_int, fbdiv_fra, refdiv, clkdiv1, clkdiv2;
 
-		ls2010_pll_read_one(i, &st);
+		ls2010_pll_read_one(i, &st, ctrl->ana_base);
 
 		fbdiv_int = (st.ctl0 >> LS2010_PLL_CTL0_FBDIV_INT_SHIFT) &
 			    LS2010_PLL_CTL0_FBDIV_INT_MASK;
@@ -2086,14 +2064,58 @@ static const struct clk_ops ls2010_pll_ops = {
 	.set_rate = ls2010_pll_set_rate,
 };
 
-static void ls2010_register_pll_outputs(struct device *dev)
+static bool ls2010_cpu0_ready;
+
+static void ls2010_store_aux_hw(struct clk_hw **hws,
+				const struct ls2010_clk_domain_data *domain,
+				unsigned int id, struct clk_hw *hw)
+{
+	if (domain == &ls2010_cpu1_data) {
+		switch (id) {
+		case 2:
+			hws[LS2010_CLK_CPU1_SGETH0_125_RX_MUX] = hw;
+			break;
+		case 3:
+			hws[LS2010_CLK_CPU1_SGETH0_125_TX_MUX] = hw;
+			break;
+		case 4:
+			hws[LS2010_CLK_CPU1_SGETH0_RX_MUX] = hw;
+			break;
+		case 5:
+			hws[LS2010_CLK_CPU1_SGETH0_TX_MUX] = hw;
+			break;
+		}
+	} else if (domain == &ls2010_periph_data) {
+		if (id == LS2010_CLK_PERIPH_ETH0_TX)
+			hws[LS2010_CLK_PERIPH_ETH0_TX_MUX] = hw;
+	} else if (domain == &ls2010_pipe_data) {
+		switch (id) {
+		case 12:
+			hws[LS2010_CLK_PIPE_EMMC_RX_MUX] = hw;
+			break;
+		case 13:
+			hws[LS2010_CLK_PIPE_EMMC_TX_MUX] = hw;
+			break;
+		case 14:
+			hws[LS2010_CLK_PIPE_EMMC_CORE_MUX] = hw;
+			break;
+		case 15:
+			hws[LS2010_CLK_PIPE_EMMC_TM_MUX] = hw;
+			break;
+		}
+	}
+}
+
+static void ls2010_register_pll_outputs(struct device *dev,
+					struct clk_hw **hws,
+					void __iomem *ana_base)
 {
 	static const char * const vco_names[] = {
 		"apll_vco", "bpll_vco", "cpll_vco", "dpll_vco", "vpll_vco",
 	};
 	unsigned int i;
 
-	if (!ls2010_pll_base)
+	if (!ana_base)
 		return;
 
 	for (i = 0; i < LS2010_NR_PLLS; i++) {
@@ -2103,7 +2125,7 @@ static void ls2010_register_pll_outputs(struct device *dev)
 		if (!pll)
 			continue;
 
-		pll->base = ls2010_pll_base;
+		pll->base = ana_base;
 		pll->ctl0_off = ls2010_pll_table[i].ctl0_off;
 		pll->ctl1_off = ls2010_pll_table[i].ctl1_off;
 		pll->ckref = LS2010_PLL_CKREF;
@@ -2125,8 +2147,9 @@ static void ls2010_register_pll_outputs(struct device *dev)
 			dev_warn(dev, "failed to register %s: %ld\n",
 				 ls2010_bpll_outputs[i].name, PTR_ERR(hw));
 		} else {
-			ls2010_register_clkdev(dev, hw,
-					       ls2010_bpll_outputs[i].name);
+			if (!strcmp(ls2010_bpll_outputs[i].name,
+				    "clk_bpll_125m"))
+				hws[LS2010_CLK_CPU0_BPLL_125M] = hw;
 		}
 	}
 
@@ -2146,11 +2169,31 @@ static void ls2010_register_pll_outputs(struct device *dev)
 					 ls2010_pll_rate_map[i].outputs[j].name,
 					 PTR_ERR(hw));
 			} else {
-				ls2010_register_clkdev(dev, hw,
-						       ls2010_pll_rate_map[i].outputs[j].name);
+				if (!strcmp(ls2010_pll_rate_map[i].outputs[j].name,
+					    "clk_cpll_200m"))
+					hws[LS2010_CLK_CPU0_CPLL_200M] = hw;
 			}
 		}
 	}
+}
+
+
+static void __iomem *ls2010_map_phandle(struct device *dev, const char *prop)
+{
+	struct device_node *np;
+	struct resource res;
+	void __iomem *base;
+	int ret;
+
+	np = of_parse_phandle(dev->of_node, prop, 0);
+	if (!np)
+		return ERR_PTR(-ENODEV);
+	ret = of_address_to_resource(np, 0, &res);
+	of_node_put(np);
+	if (ret)
+		return ERR_PTR(ret);
+	base = devm_ioremap(dev, res.start, resource_size(&res));
+	return base ? base : ERR_PTR(-ENOMEM);
 }
 
 
@@ -2159,7 +2202,6 @@ static void ls2010_select_subgate_base(struct ls2010_clk_ctrl *ctrl,
 {
 	const struct ls2010_clk_domain_data *domain = ctrl->domain;
 	struct device *dev = &pdev->dev;
-	struct resource *win1;
 	void __iomem *aggr;
 	u32 lock;
 
@@ -2175,15 +2217,8 @@ static void ls2010_select_subgate_base(struct ls2010_clk_ctrl *ctrl,
 		return;
 	}
 
-	win1 = platform_get_resource(pdev, IORESOURCE_MEM, 1);
-	if (!win1) {
-		dev_warn(dev, "sub-gate window absent, sub-gates off\n");
-		ctrl->subgate_base = NULL;
-		return;
-	}
-
-	aggr = devm_ioremap(dev, win1->start, resource_size(win1));
-	if (!aggr) {
+	aggr = ls2010_map_phandle(dev, "linkedsemi,aggr-sys");
+	if (IS_ERR(aggr)) {
 		dev_warn(dev, "cannot map sub-gate window, sub-gates off\n");
 		ctrl->subgate_base = NULL;
 		return;
@@ -2213,10 +2248,7 @@ static int ls2010_domain_probe(struct platform_device *pdev)
 	ctrl->domain = domain;
 
 	if (domain != &ls2010_cpu0_data &&
-	    (!__clk_lookup("clk_xtal_25m") ||
-	     !__clk_lookup("clk_cpll_200m") ||
-	     !__clk_lookup("clk_bpll_50m") ||
-	     !__clk_lookup("clk_bpll_125m")))
+	    !ls2010_cpu0_ready)
 		return -EPROBE_DEFER;
 
 	if (domain == &ls2010_cpu0_data) {
@@ -2256,7 +2288,19 @@ static int ls2010_domain_probe(struct platform_device *pdev)
 		mux_num_parents = ls2010_pipe_mux_num_parents;
 	}
 
-	ctrl->base = devm_platform_ioremap_resource(pdev, 0);
+	const char *sys_prop;
+
+	if (domain == &ls2010_cpu0_data)
+		sys_prop = "linkedsemi,cpu0-sys";
+	else if (domain == &ls2010_cpu1_data)
+		sys_prop = "linkedsemi,cpu1-sys";
+	else if (domain == &ls2010_ddr_data)
+		sys_prop = "linkedsemi,ddr-sys";
+	else if (domain == &ls2010_periph_data)
+		sys_prop = "linkedsemi,periph-sys";
+	else
+		sys_prop = "linkedsemi,pipe-sys";
+	ctrl->base = ls2010_map_phandle(dev, sys_prop);
 	if (IS_ERR(ctrl->base))
 		return PTR_ERR(ctrl->base);
 
@@ -2267,6 +2311,15 @@ static int ls2010_domain_probe(struct platform_device *pdev)
 	for (i = 0; i < domain->nr_clks; i++)
 		if (domain->clk_info[i].id + 1 > num_cells)
 			num_cells = domain->clk_info[i].id + 1;
+
+	if (domain == &ls2010_cpu0_data)
+		num_cells = max_t(unsigned int, num_cells, LS2010_CLK_CPU0_BPLL_125M + 1);
+	else if (domain == &ls2010_cpu1_data)
+		num_cells = max_t(unsigned int, num_cells, LS2010_CLK_CPU1_SGETH0_RX_REF + 1);
+	else if (domain == &ls2010_periph_data)
+		num_cells = max_t(unsigned int, num_cells, LS2010_CLK_PERIPH_ETH0_TX_MUX + 1);
+	else if (domain == &ls2010_pipe_data)
+		num_cells = max_t(unsigned int, num_cells, LS2010_CLK_PIPE_EMMC_PAD + 1);
 
 	clk_hw_data = devm_kzalloc(dev,
 				   struct_size(clk_hw_data, hws, num_cells),
@@ -2285,45 +2338,32 @@ static int ls2010_domain_probe(struct platform_device *pdev)
 							 25 * HZ_PER_MHZ);
 		if (IS_ERR(pad_hw))
 			return PTR_ERR(pad_hw);
-		ls2010_register_clkdev(dev, pad_hw, "emmc_pad_clk");
+		hws[LS2010_CLK_PIPE_EMMC_PAD] = pad_hw;
 	}
 
-	struct clk *c;
+	struct clk_hw *fixed_hw;
 
-	c = __clk_lookup("clk_ate_50m");
-	if (!c)
-		devm_clk_hw_register_fixed_rate(dev, "clk_ate_50m",
-					       NULL, 0,
-					       50 * HZ_PER_MHZ);
-
+	if (domain == &ls2010_cpu0_data) {
+		fixed_hw = devm_clk_hw_register_fixed_rate(dev, "clk_ate_50m",
+							   NULL, 0,
+							   50 * HZ_PER_MHZ);
+		if (IS_ERR(fixed_hw))
+			return PTR_ERR(fixed_hw);
+	}
 	if (domain == &ls2010_cpu1_data) {
-		struct clk_hw *hw;
+		fixed_hw = devm_clk_hw_register_fixed_rate(dev, "sgeth0_pipe_clk",
+							   NULL, 0,
+							   125 * HZ_PER_MHZ);
+		if (IS_ERR(fixed_hw))
+			return PTR_ERR(fixed_hw);
+		hws[LS2010_CLK_CPU1_SGETH0_PIPE] = fixed_hw;
 
-		c = __clk_lookup("sgeth0_pipe_clk");
-		if (!c) {
-			hw = devm_clk_hw_register_fixed_rate(dev,
-							      "sgeth0_pipe_clk",
-							      NULL, 0,
-							      125 * HZ_PER_MHZ);
-			if (IS_ERR(hw))
-				dev_warn(dev, "failed to register %s: %ld\n",
-					 "sgeth0_pipe_clk", PTR_ERR(hw));
-			else
-				ls2010_register_clkdev(dev, hw, "sgeth0_pipe_clk");
-		}
-
-		c = __clk_lookup("sgeth0_rx_clk");
-		if (!c) {
-			hw = devm_clk_hw_register_fixed_rate(dev,
-							      "sgeth0_rx_clk",
-							      NULL, 0,
-							      125 * HZ_PER_MHZ);
-			if (IS_ERR(hw))
-				dev_warn(dev, "failed to register %s: %ld\n",
-					 "sgeth0_rx_clk", PTR_ERR(hw));
-			else
-				ls2010_register_clkdev(dev, hw, "sgeth0_rx_clk");
-		}
+		fixed_hw = devm_clk_hw_register_fixed_rate(dev, "sgeth0_rx_clk",
+							   NULL, 0,
+							   125 * HZ_PER_MHZ);
+		if (IS_ERR(fixed_hw))
+			return PTR_ERR(fixed_hw);
+		hws[LS2010_CLK_CPU1_SGETH0_RX_REF] = fixed_hw;
 	}
 
 	{
@@ -2468,6 +2508,7 @@ skip_common_bus:
 						  &cur_hw);
 			if (ret)
 				return ret;
+			ls2010_store_aux_hw(hws, domain, clk->id, cur_hw);
 			mux_parent = mname;
 
 			if (has_div) {
@@ -2559,31 +2600,33 @@ skip_common_bus:
 		}
 	}
 
-	if (!ls2010_pll_base) {
-		struct device_node *pll_np;
+	if (domain == &ls2010_cpu0_data) {
+		int err;
 
-		pll_np = of_find_compatible_node(NULL, NULL,
-						 "linkedsemi,ls2010-ana-top-crg");
-		if (pll_np) {
-			ls2010_pll_base = of_iomap(pll_np, 0);
-			of_node_put(pll_np);
+		ctrl->ana_base = ls2010_map_phandle(dev, "linkedsemi,ana-sys");
+		if (IS_ERR(ctrl->ana_base)) {
+			err = PTR_ERR(ctrl->ana_base);
+			return dev_err_probe(dev, err,
+					     "missing linkedsemi,ana-sys\n");
 		}
-		if (!ls2010_pll_base)
-			dev_warn(dev, "failed to map PLL block from DT\n");
 	}
-
-	if (ls2010_pll_base && domain == &ls2010_cpu0_data)
-		ls2010_register_pll_outputs(dev);
+	if (domain == &ls2010_cpu0_data)
+		ls2010_register_pll_outputs(dev, hws, ctrl->ana_base);
 
 	ret = devm_of_clk_add_hw_provider(dev, of_clk_hw_onecell_get, clk_hw_data);
 	if (ret)
 		return ret;
 
+	if (domain == &ls2010_cpu0_data) {
+		ls2010_cpu0_ready = true;
+		ls2010_debugfs_dir = debugfs_create_dir("ls2010-clk", NULL);
+	}
+
 	debugfs_create_file(domain->name, 0444, ls2010_debugfs_dir, ctrl,
 			    &ls2010_clk_dump_fops);
 
-	if (domain == &ls2010_cpu0_data && ls2010_pll_base)
-		debugfs_create_file("pll", 0444, ls2010_debugfs_dir, NULL,
+	if (domain == &ls2010_cpu0_data && ctrl->ana_base)
+		debugfs_create_file("pll", 0444, ls2010_debugfs_dir, ctrl,
 				    &ls2010_pll_debugfs_fops);
 
 	return 0;
@@ -2599,20 +2642,28 @@ static const struct of_device_id ls2010_clk_match[] = {
 };
 MODULE_DEVICE_TABLE(of, ls2010_clk_match);
 
+
+static void ls2010_domain_remove(struct platform_device *pdev)
+{
+	const struct ls2010_clk_domain_data *domain = device_get_match_data(&pdev->dev);
+
+	if (domain == &ls2010_cpu0_data) {
+		debugfs_remove_recursive(ls2010_debugfs_dir);
+		ls2010_debugfs_dir = NULL;
+		ls2010_cpu0_ready = false;
+	}
+}
+
 static struct platform_driver ls2010_clk_driver = {
 	.probe = ls2010_domain_probe,
+	.remove = ls2010_domain_remove,
 	.driver = {
 		.name = "clk-ls2010",
 		.of_match_table = ls2010_clk_match,
 	},
 };
+module_platform_driver(ls2010_clk_driver);
 
-static int __init ls2010_clk_init(void)
-{
-	ls2010_debugfs_dir = debugfs_create_dir("ls2010-clk", NULL);
-
-	return platform_driver_register(&ls2010_clk_driver);
-}
-arch_initcall(ls2010_clk_init);
-
+MODULE_AUTHOR("Linkedsemi");
+MODULE_DESCRIPTION("Linkedsemi LS2010 clock controller driver");
 MODULE_LICENSE("GPL");

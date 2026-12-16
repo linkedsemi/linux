@@ -53,12 +53,6 @@
 #define LS2010_CPU0_SYS_SGETH0_AHB_GATE	13
 #define LS2010_CPU0_SYS_SGETH0_AXI_GATE	25
 
-#define LS2010_SERDES_ANA_PIPE_BASE		0xa0000000
-#define LS2010_SERDES_ANA_PIPE_SIZE		0x1000
-#define LS2010_SERDES_PCIE2_PHY_BASE		0xa0006000
-#define LS2010_SERDES_PCIE2_PHY_SIZE		0x1000
-#define LS2010_SYSC_AWO_BASE			0xa0003000
-#define LS2010_SYSC_AWO_SIZE			0x1000
 #define LS2010_SYS_AWO_GPJTAGMS_O		0xe8
 #define LS2010_SYS_AWO_GPJTAGMS_OE		0x10c
 #define LS2010_SYS_AWO_GPJTAGMS_ODE		0x19c
@@ -107,9 +101,9 @@ struct ls2010_dwmac {
 	struct regmap *periph_sys;
 	struct regmap *cpu1_sys;
 	struct regmap *cpu0_sys;
-	void __iomem *ana_pipe;
-	void __iomem *pcie2_phy;
-	void __iomem *sysc_awo;
+	struct regmap *ana_pipe;
+	struct regmap *pcie2_phy;
+	struct regmap *sysc_awo;
 	struct clk *stmmac_clk;
 	struct clk *pclk;
 	struct clk *tx_clk;
@@ -163,7 +157,7 @@ static int ls2010_deassert_reset(struct ls2010_dwmac *dwmac,
 	return ret;
 }
 
-static int ls2010_mac_preinit(struct ls2010_dwmac *dwmac)
+static int ls2010_dwmac_soc_quirk(struct ls2010_dwmac *dwmac)
 {
 	writel(LS2010_MAC_DMA_SYSBUS_MODE_VAL,
 	       dwmac->mac + LS2010_MAC_DMA_SYSBUS_MODE);
@@ -278,23 +272,29 @@ static int ls2010_rgmii_set_speed_value(struct ls2010_dwmac *dwmac, int speed)
 
 static int ls2010_sgmii_phy_release(struct ls2010_dwmac *dwmac)
 {
-	u32 val;
+	int ret;
 
-	val = readl(dwmac->sysc_awo + LS2010_SYS_AWO_GPEYZ_AE);
-	writel(val & ~LS2010_SYS_AWO_PHY_ENABLE_AE,
-	       dwmac->sysc_awo + LS2010_SYS_AWO_GPEYZ_AE);
+	ret = regmap_update_bits(dwmac->sysc_awo, LS2010_SYS_AWO_GPEYZ_AE,
+				 LS2010_SYS_AWO_PHY_ENABLE_AE, 0);
+	if (ret)
+		return ret;
 
-	val = readl(dwmac->sysc_awo + LS2010_SYS_AWO_GPJTAGMS_ODE);
-	writel(val & ~LS2010_SYS_AWO_PHY_ENABLE,
-	       dwmac->sysc_awo + LS2010_SYS_AWO_GPJTAGMS_ODE);
+	ret = regmap_update_bits(dwmac->sysc_awo, LS2010_SYS_AWO_GPJTAGMS_ODE,
+				 LS2010_SYS_AWO_PHY_ENABLE, 0);
+	if (ret)
+		return ret;
 
-	val = readl(dwmac->sysc_awo + LS2010_SYS_AWO_GPJTAGMS_O);
-	writel(val | LS2010_SYS_AWO_PHY_ENABLE,
-	       dwmac->sysc_awo + LS2010_SYS_AWO_GPJTAGMS_O);
+	ret = regmap_update_bits(dwmac->sysc_awo, LS2010_SYS_AWO_GPJTAGMS_O,
+				 LS2010_SYS_AWO_PHY_ENABLE,
+				 LS2010_SYS_AWO_PHY_ENABLE);
+	if (ret)
+		return ret;
 
-	val = readl(dwmac->sysc_awo + LS2010_SYS_AWO_GPJTAGMS_OE);
-	writel(val | LS2010_SYS_AWO_PHY_ENABLE,
-	       dwmac->sysc_awo + LS2010_SYS_AWO_GPJTAGMS_OE);
+	ret = regmap_update_bits(dwmac->sysc_awo, LS2010_SYS_AWO_GPJTAGMS_OE,
+				 LS2010_SYS_AWO_PHY_ENABLE,
+				 LS2010_SYS_AWO_PHY_ENABLE);
+	if (ret)
+		return ret;
 
 	msleep(100);
 
@@ -313,22 +313,34 @@ static int ls2010_sgmii_serdes_init(struct ls2010_dwmac *dwmac)
 	if (ret)
 		return ret;
 
-	writel(0, dwmac->ana_pipe + LS2010_SERDES_CTL0);
-	writel(0, dwmac->ana_pipe + LS2010_SERDES_CTL1);
-	writel(LS2010_SERDES_PLL_DIV_VAL,
-	       dwmac->pcie2_phy + LS2010_SERDES_PLL_DIV);
-	writel(LS2010_SERDES_CTL0_VAL,
-	       dwmac->ana_pipe + LS2010_SERDES_CTL0);
-	writel(LS2010_SERDES_CTL1_VAL,
-	       dwmac->ana_pipe + LS2010_SERDES_CTL1);
+	ret = regmap_write(dwmac->ana_pipe, LS2010_SERDES_CTL0, 0);
+	if (ret)
+		return ret;
+	ret = regmap_write(dwmac->ana_pipe, LS2010_SERDES_CTL1, 0);
+	if (ret)
+		return ret;
+	ret = regmap_write(dwmac->pcie2_phy, LS2010_SERDES_PLL_DIV,
+			   LS2010_SERDES_PLL_DIV_VAL);
+	if (ret)
+		return ret;
+	ret = regmap_write(dwmac->ana_pipe, LS2010_SERDES_CTL0,
+			   LS2010_SERDES_CTL0_VAL);
+	if (ret)
+		return ret;
+	ret = regmap_write(dwmac->ana_pipe, LS2010_SERDES_CTL1,
+			   LS2010_SERDES_CTL1_VAL);
+	if (ret)
+		return ret;
 	udelay(10);
-	writel(LS2010_SERDES_CTL0_VAL | LS2010_SERDES_CTL0_RELEASE,
-	       dwmac->ana_pipe + LS2010_SERDES_CTL0);
+	ret = regmap_write(dwmac->ana_pipe, LS2010_SERDES_CTL0,
+			   LS2010_SERDES_CTL0_VAL | LS2010_SERDES_CTL0_RELEASE);
+	if (ret)
+		return ret;
 	udelay(2500);
 
-	ret = readl_poll_timeout(dwmac->ana_pipe + LS2010_SERDES_STATUS,
-				 status, status & LS2010_SERDES_PLL_LOCK,
-				 100, 20000);
+	ret = regmap_read_poll_timeout(dwmac->ana_pipe, LS2010_SERDES_STATUS,
+				       status, status & LS2010_SERDES_PLL_LOCK,
+				       100, 20000);
 	if (ret)
 		return ret;
 
@@ -376,7 +388,7 @@ static int ls2010_sgmii_pcs_start(struct ls2010_dwmac *dwmac)
 				 1000, 1500000);
 	if (ret) {
 		dev_warn(dwmac->dev, "PCS AN timeout, status 0x%08x\n", val);
-		return 0;
+		return -ETIMEDOUT;
 	}
 
 	ret = readl_poll_timeout(dwmac->mac + LS2010_MAC_PHYIF_STATUS,
@@ -384,7 +396,7 @@ static int ls2010_sgmii_pcs_start(struct ls2010_dwmac *dwmac)
 				 1000, 1500000);
 	if (ret) {
 		dev_warn(dwmac->dev, "PCS link timeout, status 0x%08x\n", val);
-		return 0;
+		return -ETIMEDOUT;
 	}
 
 	return 0;
@@ -445,7 +457,7 @@ static int ls2010_dwmac_init(struct platform_device *pdev, void *priv)
 		if (ret)
 			return ret;
 
-		return ls2010_mac_preinit(dwmac);
+		return ls2010_dwmac_soc_quirk(dwmac);
 	}
 
 	ret = ls2010_sgmii_phy_release(dwmac);
@@ -464,11 +476,23 @@ static int ls2010_dwmac_init(struct platform_device *pdev, void *priv)
 	if (ret)
 		return ret;
 
-	ret = ls2010_mac_preinit(dwmac);
-	if (ret)
-		return ret;
+	return ls2010_dwmac_soc_quirk(dwmac);
+}
 
-	return ls2010_sgmii_pcs_start(dwmac);
+static int ls2010_sgmii_mac_finish(struct net_device *ndev, void *priv,
+				   unsigned int mode, phy_interface_t interface)
+{
+	struct ls2010_dwmac *dwmac = priv;
+	int ret;
+
+	if (!dwmac->is_sgmii)
+		return 0;
+
+	ret = ls2010_sgmii_pcs_start(dwmac);
+	if (ret)
+		dev_warn(dwmac->dev, "failed to start SGMII PCS: %d\n", ret);
+
+	return ret;
 }
 
 static int ls2010_set_clk_tx_rate(void *bsp_priv, struct clk *clk_tx_i,
@@ -485,19 +509,6 @@ static int ls2010_set_clk_tx_rate(void *bsp_priv, struct clk *clk_tx_i,
 	return ls2010_sgmii_speed_value(dwmac, speed);
 }
 
-static struct clk *ls2010_get_clk_by_name(struct ls2010_dwmac *dwmac,
-					  const char *name)
-{
-	struct clk *clk;
-
-	clk = __clk_lookup(name);
-	if (!clk) {
-		dev_err(dwmac->dev, "failed to get clock %s\n", name);
-		return ERR_PTR(-ENOENT);
-	}
-
-	return clk;
-}
 
 static int ls2010_setup_mux(struct ls2010_dwmac *dwmac, const char *mux_name,
 			    const char *parent_name)
@@ -506,13 +517,15 @@ static int ls2010_setup_mux(struct ls2010_dwmac *dwmac, const char *mux_name,
 	struct clk *parent;
 	int ret;
 
-	mux = ls2010_get_clk_by_name(dwmac, mux_name);
+	mux = devm_clk_get(dwmac->dev, mux_name);
 	if (IS_ERR(mux))
-		return PTR_ERR(mux);
+		return dev_err_probe(dwmac->dev, PTR_ERR(mux),
+				     "failed to get mux clock %s\n", mux_name);
 
-	parent = ls2010_get_clk_by_name(dwmac, parent_name);
+	parent = devm_clk_get(dwmac->dev, parent_name);
 	if (IS_ERR(parent))
-		return PTR_ERR(parent);
+		return dev_err_probe(dwmac->dev, PTR_ERR(parent),
+				     "failed to get parent clock %s\n", parent_name);
 
 	ret = clk_set_parent(mux, parent);
 	if (ret)
@@ -564,22 +577,29 @@ static int ls2010_dwmac_probe(struct platform_device *pdev)
 					     PTR_ERR(dwmac->cpu0_sys),
 					     "failed to get linkedsemi,cpu0-sys\n");
 
-		dwmac->ana_pipe = devm_ioremap(&pdev->dev,
-					      LS2010_SERDES_ANA_PIPE_BASE,
-					      LS2010_SERDES_ANA_PIPE_SIZE);
-		if (!dwmac->ana_pipe)
-			return -ENOMEM;
+		dwmac->ana_pipe =
+			syscon_regmap_lookup_by_phandle(pdev->dev.of_node,
+							"linkedsemi,ana-pipe-sys");
+		if (IS_ERR(dwmac->ana_pipe))
+			return dev_err_probe(&pdev->dev,
+					     PTR_ERR(dwmac->ana_pipe),
+					     "failed to get linkedsemi,ana-pipe-sys\n");
 
-		dwmac->pcie2_phy = devm_ioremap(&pdev->dev,
-					       LS2010_SERDES_PCIE2_PHY_BASE,
-					       LS2010_SERDES_PCIE2_PHY_SIZE);
-		if (!dwmac->pcie2_phy)
-			return -ENOMEM;
+		dwmac->pcie2_phy =
+			syscon_regmap_lookup_by_phandle(pdev->dev.of_node,
+							"linkedsemi,pcie2-phy-sys");
+		if (IS_ERR(dwmac->pcie2_phy))
+			return dev_err_probe(&pdev->dev,
+					     PTR_ERR(dwmac->pcie2_phy),
+					     "failed to get linkedsemi,pcie2-phy-sys\n");
 
-		dwmac->sysc_awo = devm_ioremap(&pdev->dev, LS2010_SYSC_AWO_BASE,
-					      LS2010_SYSC_AWO_SIZE);
-		if (!dwmac->sysc_awo)
-			return -ENOMEM;
+		dwmac->sysc_awo =
+			syscon_regmap_lookup_by_phandle(pdev->dev.of_node,
+							"linkedsemi,awo-sys");
+		if (IS_ERR(dwmac->sysc_awo))
+			return dev_err_probe(&pdev->dev,
+					     PTR_ERR(dwmac->sysc_awo),
+					     "failed to get linkedsemi,awo-sys\n");
 	} else {
 		dwmac->periph_sys =
 			syscon_regmap_lookup_by_phandle(pdev->dev.of_node,
@@ -651,32 +671,27 @@ static int ls2010_dwmac_probe(struct platform_device *pdev)
 				     "failed to get rx125 reset\n");
 
 	if (!dwmac->is_sgmii) {
-		ret = ls2010_setup_mux(dwmac, "clk_eth0_tx_mux",
-				       "clk_bpll_125m");
+		ret = ls2010_setup_mux(dwmac, "tx_mux", "bpll125");
 		if (ret)
 			return dev_err_probe(&pdev->dev, ret,
 					     "failed to configure eth0 tx mux\n");
 	} else {
-		ret = ls2010_setup_mux(dwmac, "clk_sgeth0_tx_mux",
-				       "sgeth0_pipe_clk");
+		ret = ls2010_setup_mux(dwmac, "tx_mux", "pipe_ref");
 		if (ret)
 			return dev_err_probe(&pdev->dev, ret,
 					     "failed to configure sgeth0 tx mux\n");
 
-		ret = ls2010_setup_mux(dwmac, "clk_sgeth0_rx_mux",
-				       "sgeth0_rx_clk");
+		ret = ls2010_setup_mux(dwmac, "rx_mux", "rx_ref");
 		if (ret)
 			return dev_err_probe(&pdev->dev, ret,
 					     "failed to configure sgeth0 rx mux\n");
 
-		ret = ls2010_setup_mux(dwmac, "clk_sgeth0_125_tx_mux",
-				       "sgeth0_pipe_clk");
+		ret = ls2010_setup_mux(dwmac, "tx125_mux", "pipe_ref");
 		if (ret)
 			return dev_err_probe(&pdev->dev, ret,
 					     "failed to configure sgeth0 125 tx mux\n");
 
-		ret = ls2010_setup_mux(dwmac, "clk_sgeth0_125_rx_mux",
-				       "sgeth0_rx_clk");
+		ret = ls2010_setup_mux(dwmac, "rx125_mux", "rx_ref");
 		if (ret)
 			return dev_err_probe(&pdev->dev, ret,
 					     "failed to configure sgeth0 125 rx mux\n");
@@ -719,6 +734,7 @@ static int ls2010_dwmac_probe(struct platform_device *pdev)
 	plat->pclk = dwmac->pclk;
 	plat->clk_tx_i = dwmac->tx_clk;
 	plat->set_clk_tx_rate = ls2010_set_clk_tx_rate;
+	plat->mac_finish = ls2010_sgmii_mac_finish;
 	plat->init = ls2010_dwmac_init;
 
 	return devm_stmmac_pltfr_probe(pdev, plat, &stmmac_res);
@@ -741,5 +757,6 @@ static struct platform_driver ls2010_dwmac_driver = {
 };
 module_platform_driver(ls2010_dwmac_driver);
 
+MODULE_AUTHOR("LinkedSemi");
 MODULE_DESCRIPTION("LinkedSemi LS2010 DWMAC platform driver");
 MODULE_LICENSE("GPL");

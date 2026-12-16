@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0
 #include <linux/clk.h>
 #include <linux/completion.h>
 #include <linux/device.h>
@@ -14,24 +15,22 @@
 #define DEVICE_NAME    "ls-jtag"
 
 /*
- * MJTAG Register map (from mjtag说明.xlsx)
+ * MJTAG register map:
  *
- *  Offset  Name         Access  FIFO Depth     Description
- *  ------  ----         ------  ----------     -----------
- *  0x00    INTR_MSK     R/W     —              Interrupt mask (写 1 使能对应中断)
- *  0x04    INTR_CLR     W       —              Interrupt clear (写 1 清除对应中断)
- *  0x08    INTR_STT     R       —              Interrupt status (1=中断已产生)
- *  0x0c    INTR_RAW     R       —              Interrupt raw (未 mask 的原始中断状态)
- *  0x10    TMS          R/W     16 条 (64B)    TMS 帧写数据 (32-bit/条，LSB 先发)
- *  0x14    TDI          R/W     16 条 (64B)    TDI 帧写数据 (32-bit/条，LSB 先发)
- *  0x18    DW           R/W     16 条 (64B)    DW 帧写数据 [5:0]，一帧 TCK 周期数 (max 63)
- *  0x1c    TDO          R       16 条 (64B)    TDO 帧读数据 (32-bit/条，LSB 先收)
- *  0x20    FIFO_PUSH    W       —             BIT(0)=TMS, BIT(1)=TDI, BIT(2)=DW 写使能脉冲
- *                                              (仅 mjtag_fifo_wren=1 时有效)
- *  0x24    CTRL         R/W     —             [11:0]=TCK 分频, [20:16]=TXD 延时, [28:24]=RXD 延时
- *  0x28    TRST         R/W     —             BIT(0): 1=TRST 高电平(释放), 0=TRST 低电平(复位)
- *  0x2c    FIFO_WREN    R/W     —             1=软件写 FIFO 模式, 0=启动发送
- *  0x30    TDO_FT       R/W     —             [3:0] TDO FIFO 快满阈值 (0~15, default 8)
+ *  Offset  Name         Access  Description
+ *  0x00    INTR_MSK     R/W     Interrupt mask
+ *  0x04    INTR_CLR     W       Interrupt clear
+ *  0x08    INTR_STT     R       Interrupt status
+ *  0x0c    INTR_RAW     R       Raw interrupt status
+ *  0x10    TMS          R/W     16-entry TMS frame FIFO (64B)
+ *  0x14    TDI          R/W     16-entry TDI frame FIFO (64B)
+ *  0x18    DW           R/W     16-entry DW frame FIFO (64B), [5:0] TCK cycles per frame
+ *  0x1c    TDO          R       16-entry TDO frame FIFO (64B)
+ *  0x20    FIFO_PUSH    W       BIT(0)=TMS, BIT(1)=TDI, BIT(2)=DW push pulse
+ *  0x24    CTRL         R/W     [11:0]=TCK divider, [20:16]=TXD delay, [28:24]=RXD delay
+ *  0x28    TRST         R/W     BIT(0): 1=TRST high (released), 0=TRST low (reset)
+ *  0x2c    FIFO_WREN    R/W     1=software FIFO write mode, 0=start transfer
+ *  0x30    TDO_FT       R/W     [3:0] TDO FIFO almost-full threshold (default 8)
  */
 
 #define MJTAG_INTR_MSK      0x00
@@ -138,18 +137,6 @@ static irqreturn_t ls_jtag_isr(int irq, void *dev_id)
         complete(&ls_jtag->done);
 
     return IRQ_HANDLED;
-}
-
-static int ls_jtag_out_disable(struct ls_jtag *ls_jtag)
-{
-    /* TODO: 设置为高阻态 */
-    return 0;
-}
-
-static int ls_jtag_out_enable(struct ls_jtag *ls_jtag)
-{
-    /* TODO: 设置为 jtag 模式 */
-    return 0;
 }
 
 static int ls_jtag_freq_get(struct jtag *jtag, u32 *freq)
@@ -515,17 +502,6 @@ out:
 
 static int ls_jtag_mode_set(struct jtag *jtag, struct jtag_mode *jtag_mode)
 {
-    struct ls_jtag *ls_jtag = jtag_priv(jtag);
-
-    if (jtag_mode->feature == 1)
-    {
-        if (jtag_mode->mode == 0) {
-            ls_jtag_out_enable(ls_jtag);
-        } else if (jtag_mode->mode == 1) {
-            ls_jtag_out_disable(ls_jtag);
-        }
-    }
-
     return 0;
 }
 
@@ -604,8 +580,6 @@ static int ls_jtag_enable(struct jtag *jtag)
     ls_jtag_writel(ls_jtag, 1, MJTAG_TRST);
     /* set frequency */
     ls_jtag_freq_set(jtag, 1000000);
-    /* jtag mode */
-    ls_jtag_out_enable(ls_jtag);
 
     ls_jtag->current_state = JTAG_STATE_TLRESET;
 
@@ -614,10 +588,6 @@ static int ls_jtag_enable(struct jtag *jtag)
 
 static int ls_jtag_disable(struct jtag *jtag)
 {
-    struct ls_jtag *ls_jtag = jtag_priv(jtag);
-    /* disable jtag mode，set h-z */
-    ls_jtag_out_disable(ls_jtag);
-
     return 0;
 }
 
@@ -638,6 +608,7 @@ static int ls_jtag_hw_init(struct platform_device *pdev, struct ls_jtag *ls_jtag
 {
     struct device *dev = &pdev->dev;
     struct resource *res;
+    int err;
 
     res = platform_get_resource(pdev, IORESOURCE_MEM, 0);
     if (!res) {
@@ -653,8 +624,11 @@ static int ls_jtag_hw_init(struct platform_device *pdev, struct ls_jtag *ls_jtag
         dev_err(ls_jtag->dev, "jtag-master-clk get failed\n");
         return PTR_ERR(ls_jtag->clk);
     }
-
-    clk_prepare_enable(ls_jtag->clk);
+    err = clk_prepare_enable(ls_jtag->clk);
+    if (err) {
+        dev_err(dev, "jtag-master-clk enable failed: %d\n", err);
+        return err;
+    }
 
     ls_jtag->irq = platform_get_irq(pdev, 0);
     if (ls_jtag->irq < 0) {
@@ -667,22 +641,16 @@ static int ls_jtag_hw_init(struct platform_device *pdev, struct ls_jtag *ls_jtag
         dev_err(dev, "request_irq failed: %d\n", ls_jtag->irq);
         return ls_jtag->irq;
     }
-
-    ls_jtag_out_disable(ls_jtag);
-
     dev_info(dev, "JTAG master at 0x%pa initialized\n", &res->start);
     return 0;
 }
 
 static void ls_jtag_hw_deinit(struct ls_jtag *ls_jtag)
 {
-    /* TODO: mask interrupts, assert TRST, disable controller */
+    ls_jtag_writel(ls_jtag, MJTAG_INTR_ALL, MJTAG_INTR_MSK);
     clk_disable_unprepare(ls_jtag->clk);
 }
 
-static ssize_t debug_cmd_store(struct device *dev, struct device_attribute *attr, const char *buf, size_t count);
-static ssize_t debug_cmd_show(struct device *dev, struct device_attribute *attr, char *buf);
-static DEVICE_ATTR_RW(debug_cmd);
 
 static int ls_jtag_probe(struct platform_device *pdev)
 {
@@ -714,8 +682,6 @@ static int ls_jtag_probe(struct platform_device *pdev)
     ls_jtag_enable(jtag);
 
     platform_set_drvdata(pdev, jtag);
-    /* sysfs init */
-    device_create_file(&pdev->dev, &dev_attr_debug_cmd);
 
     dev_info(dev, "LS JTAG master probed\n");
     return 0;
@@ -732,7 +698,6 @@ static void ls_jtag_remove(struct platform_device *pdev)
     struct jtag *jtag = platform_get_drvdata(pdev);
     struct ls_jtag *ls_jtag = jtag_priv(jtag);
 
-    device_remove_file(&pdev->dev, &dev_attr_debug_cmd);
 
     ls_jtag_hw_deinit(ls_jtag);
     jtag_free(jtag);
@@ -754,427 +719,6 @@ static struct platform_driver ls_jtag_driver = {
 };
 module_platform_driver(ls_jtag_driver);
 
-/* debug commands */
-struct jtag_debug_cmd
-{
-    const char *name;
-    int (*handler)(struct jtag *jtag, int argc, char **argv);
-    const char *help;
-};
-
-/*
- * cmd_clk — generate N TCK cycles with TMS=0 (stay in current state).
- * Usage: echo "clk <N>" > debug_cmd
- *   N: number of TCK cycles (1 ~ 1008, limited by 16 frames × 63 max each)
- */
-/*
- * cmd_clk — generate N TCK cycles with configurable TMS/TDI.
- * Usage: echo "clk <N> [tms] [tdi]" > debug_cmd
- *   N:   cycles (1~512)
- *   tms: TMS pattern, hex, default 0
- *   tdi: TDI pattern, hex, default 0
- */
-static int cmd_clk(struct jtag *jtag, int argc, char **argv)
-{
-    struct ls_jtag *ls_jtag = jtag_priv(jtag);
-    u32 total, remain, chunk;
-    u32 tms = 0, tdi = 0;
-    int ret;
-
-    if (argc < 2 || argc > 4)
-        return -EINVAL;
-
-    ret = kstrtou32(argv[1], 0, &total);
-    if (ret || total == 0)
-        return -EINVAL;
-    if (argc >= 3) {
-        ret = kstrtou32(argv[2], 0, &tms);
-        if (ret)
-            return -EINVAL;
-    }
-    if (argc >= 4) {
-        ret = kstrtou32(argv[3], 0, &tdi);
-        if (ret)
-            return -EINVAL;
-    }
-
-    dev_info(ls_jtag->dev, "clk: %u cycles, TMS=0x%08x, TDI=0x%08x\n",
-             total, tms, tdi);
-
-    ls_jtag_writel(ls_jtag, MJTAG_FIFO_WREN_WRITE, MJTAG_FIFO_WREN);
-
-    ls_jtag_writel(ls_jtag, MJTAG_INTR_RX_FIFO_ALMOST_FULL | MJTAG_INTR_RX_FIFO_FULL, MJTAG_INTR_MSK);
-    ls_jtag_writel(ls_jtag, 1, MJTAG_TDO_FT);
-
-    /* First frame: use caller's TMS/TDI. Remaining frames: TMS=0, TDI hold. */
-    remain = total;
-    while (remain > 0) {
-        chunk = min_t(u32, remain, MJTAG_FRAME_MAX);
-        ls_jtag_writel(ls_jtag, tms, MJTAG_TMS);
-        ls_jtag_writel(ls_jtag, tdi, MJTAG_TDI);
-        ls_jtag_writel(ls_jtag, chunk, MJTAG_DW);
-        ls_jtag_writel(ls_jtag, MJTAG_FIFO_PUSH_ALL, MJTAG_FIFO_PUSH);
-        remain -= chunk;
-        tms = 0;  /* subsequent frames keep TMS=0 */
-    }
-
-    ls_jtag_writel(ls_jtag, MJTAG_FIFO_WREN_START, MJTAG_FIFO_WREN);
-    return 0;
-}
-
-/*
- * cmd_trst — read or write TRST_CTL register.
- * Usage: echo "trst"       > debug_cmd  → read current value
- *        echo "trst <val>" > debug_cmd  → write val (0=assert reset, 1=release)
- */
-static int cmd_trst(struct jtag *jtag, int argc, char **argv)
-{
-    struct ls_jtag *ls_jtag = jtag_priv(jtag);
-    u32 val;
-
-    if (argc == 1) {
-        val = ls_jtag_readl(ls_jtag, MJTAG_TRST);
-        dev_info(ls_jtag->dev, "TRST = %u (%s)\n", val,
-                 val & MJTAG_TRST_CTL ? "HIGH / released" : "LOW / asserted");
-    } else if (argc == 2) {
-        if (kstrtou32(argv[1], 0, &val))
-            return -EINVAL;
-        val = val ? MJTAG_TRST_CTL : 0;
-        ls_jtag_writel(ls_jtag, val, MJTAG_TRST);
-        dev_info(ls_jtag->dev, "TRST set to %u (%s)\n", val,
-                 val ? "HIGH / released" : "LOW / asserted");
-    } else {
-        return -EINVAL;
-    }
-    return 0;
-}
-
-/*
- * cmd_state — read current TAP state, or navigate to a target state.
- * Usage: echo "state"           > debug_cmd  → read current state
- *        echo "state <target>"  > debug_cmd  → navigate to target
- * Target: tlreset idle seldr capdr sdr ex1dr pdr ex2dr upddr
- *         selir capir sir ex1ir pir ex2ir updir
- */
-static int cmd_state(struct jtag *jtag, int argc, char **argv)
-{
-    struct ls_jtag *ls_jtag = jtag_priv(jtag);
-    static const char * const names[] = {
-        [JTAG_STATE_TLRESET]   = "reset",
-        [JTAG_STATE_IDLE]      = "idle",
-        [JTAG_STATE_SELECTDR]  = "seldr",
-        [JTAG_STATE_CAPTUREDR] = "cdr",
-        [JTAG_STATE_SHIFTDR]   = "sdr",
-        [JTAG_STATE_EXIT1DR]   = "ex1dr",
-        [JTAG_STATE_PAUSEDR]   = "pdr",
-        [JTAG_STATE_EXIT2DR]   = "ex2dr",
-        [JTAG_STATE_UPDATEDR]  = "udr",
-        [JTAG_STATE_SELECTIR]  = "selir",
-        [JTAG_STATE_CAPTUREIR] = "cir",
-        [JTAG_STATE_SHIFTIR]   = "sir",
-        [JTAG_STATE_EXIT1IR]   = "ex1ir",
-        [JTAG_STATE_PAUSEIR]   = "pir",
-        [JTAG_STATE_EXIT2IR]   = "ex2ir",
-        [JTAG_STATE_UPDATEIR]  = "uir",
-    };
-    enum jtag_tapstate target;
-    int i, matched;
-
-    if (argc == 1) {
-        dev_info(ls_jtag->dev, "current state: %s (%d)\n",
-                 names[ls_jtag->current_state], ls_jtag->current_state);
-        return 0;
-    }
-
-    if (argc != 2)
-        return -EINVAL;
-
-    /* Match target state by name */
-    matched = -1;
-    for (i = 0; i < JTAG_STATE_CURRENT; i++) {
-        if (names[i] && !strcmp(argv[1], names[i])) {
-            matched = i;
-            break;
-        }
-    }
-
-    if (matched < 0) {
-        dev_info(ls_jtag->dev,
-                 "unknown state '%s'. Available: reset idle seldr cdr sdr ex1dr pdr ex2dr udr selir cir sir ex1ir pir ex2ir uir\n",
-                 argv[1]);
-        return -EINVAL;
-    }
-    target = matched;
-
-    ls_jtag_status_set(jtag, &(struct jtag_tap_state){ .from = ls_jtag->current_state, .endstate = target });
-
-    return 0;
-}
-
-/*
- * cmd_irq — dump all interrupt-related registers.
- * Usage: echo "irq" > debug_cmd
- */
-static int cmd_irq(struct jtag *jtag, int argc, char **argv)
-{
-    struct ls_jtag *ls_jtag = jtag_priv(jtag);
-    u32 msk, stt, raw;
-
-    msk = ls_jtag_readl(ls_jtag, MJTAG_INTR_MSK);
-    stt = ls_jtag_readl(ls_jtag, MJTAG_INTR_STT);
-    raw = ls_jtag_readl(ls_jtag, MJTAG_INTR_RAW);
-
-    dev_info(ls_jtag->dev,
-             "IRQ:  msk=0x%02x  stt=0x%02x  raw=0x%02x\n"
-             "  TX_FIFO_FULL      msk=%d stt=%d raw=%d\n"
-             "  TX_FIFO_EMPTY     msk=%d stt=%d raw=%d\n"
-             "  RX_FIFO_FULL      msk=%d stt=%d raw=%d\n"
-             "  RX_FIFO_EMPTY     msk=%d stt=%d raw=%d\n"
-             "  RX_ALMOST_FULL    msk=%d stt=%d raw=%d\n",
-             msk, stt, raw,
-             !!(msk & BIT(0)), !!(stt & BIT(0)), !!(raw & BIT(0)),
-             !!(msk & BIT(1)), !!(stt & BIT(1)), !!(raw & BIT(1)),
-             !!(msk & BIT(2)), !!(stt & BIT(2)), !!(raw & BIT(2)),
-             !!(msk & BIT(3)), !!(stt & BIT(3)), !!(raw & BIT(3)),
-             !!(msk & BIT(4)), !!(stt & BIT(4)), !!(raw & BIT(4)));
-    return 0;
-}
-
-/*
- * cmd_xfer — test IR/DR scan via ls_jtag_xfer().
- * Usage: echo "xfer <ir|dr> <r|w|rw> <len> [value] [pre] [post] [fill]" > debug_cmd
- *   pre:  pre-pad bits  (default 0)
- *   post: post-pad bits (default 0)
- *   fill: pad fill data, 0 or 1 (default 0)
- */
-static int cmd_xfer(struct jtag *jtag, int argc, char **argv)
-{
-    struct ls_jtag *ls_jtag = jtag_priv(jtag);
-    struct jtag_xfer xfer = {0};
-    union pad_config *pad = (union pad_config *)&xfer.padding;
-    u8 *buf;
-    u32 len, bufsz, val = 0;
-    int ret;
-
-    {
-        int expect = 4 + (xfer.direction & JTAG_WRITE_XFER ? 4 : 3);
-        if (argc < 4 || argc > expect)
-            return -EINVAL;
-    }
-
-    /* type */
-    if (!strcmp(argv[1], "ir"))
-        xfer.type = JTAG_SIR_XFER;
-    else if (!strcmp(argv[1], "dr"))
-        xfer.type = JTAG_SDR_XFER;
-    else
-        return -EINVAL;
-
-    /* direction */
-    if (!strcmp(argv[2], "r"))
-        xfer.direction = JTAG_READ_XFER;
-    else if (!strcmp(argv[2], "w"))
-        xfer.direction = JTAG_WRITE_XFER;
-    else if (!strcmp(argv[2], "rw"))
-        xfer.direction = JTAG_READ_WRITE_XFER;
-    else
-        return -EINVAL;
-
-    /* length */
-    ret = kstrtou32(argv[3], 0, &len);
-    if (ret || len == 0)
-        return -EINVAL;
-    xfer.length = len;
-
-    bufsz = DIV_ROUND_UP(len, 8);
-    buf = kzalloc(bufsz, GFP_KERNEL);
-    if (!buf)
-        return -ENOMEM;
-
-    /*
-     * Optional args: [val] [pre] [post] [pad_data]
-     *   READ:         skip val, so 4 args total
-     *   WRITE / RW:   val first, then 5 args total
-     */
-    {
-        int ai = 4;
-        bool is_write = (xfer.direction & JTAG_WRITE_XFER) != 0;
-
-        if (is_write && argc > ai) {
-            ret = kstrtou32(argv[ai++], 0, &val);
-            if (ret) goto out_free;
-            *(u32 *)buf = val;
-        }
-        if (argc > ai) {
-            u32 tmp;
-            ret = kstrtou32(argv[ai++], 0, &tmp);
-            if (ret) goto out_free;
-            pad->pre_pad_number = tmp;
-        }
-        if (argc > ai) {
-            u32 tmp;
-            ret = kstrtou32(argv[ai++], 0, &tmp);
-            if (ret) goto out_free;
-            pad->post_pad_number = tmp;
-        }
-        if (argc > ai) {
-            u32 tmp;
-            ret = kstrtou32(argv[ai++], 0, &tmp);
-            if (ret) goto out_free;
-            pad->pad_data = tmp;
-        }
-    }
-
-    dev_info(ls_jtag->dev, "xfer: %s %s len=%u val=0x%x pre=%u post=%u pad_data=%u\n",
-             argv[1], argv[2], len, val,
-             pad->pre_pad_number, pad->post_pad_number, pad->pad_data);
-
-    xfer.from     = JTAG_STATE_CURRENT;
-    xfer.endstate = JTAG_STATE_IDLE;
-    xfer.tdio     = (u64)(uintptr_t)buf;
-
-    ret = ls_jtag_xfer(jtag, &xfer, buf);
-    if (ret) {
-        dev_err(ls_jtag->dev, "xfer failed: %d\n", ret);
-        goto out_free;
-    }
-
-    if (xfer.direction & JTAG_READ_XFER) {
-        u32 words = DIV_ROUND_UP(len, 32);
-        u32 i;
-        for (i = 0; i < words; i++)
-            dev_info(ls_jtag->dev, "xfer done: TDO[%u] = 0x%08x\n",
-                     i, ((u32 *)buf)[i]);
-    } else {
-        dev_info(ls_jtag->dev, "xfer done\n");
-    }
-
-out_free:
-    kfree(buf);
-    return ret;
-}
-
-/*
- * cmd_bitbang — test bitbang with specified TMS/TDI pattern.
- * Usage: echo "bitbang <tms> <tdi> <N>" > debug_cmd
- *   tms: TMS pattern, hex (LSB first, e.g. 0x7 = 111)
- *   tdi: TDI pattern, hex (LSB first)
- *   N:   number of cycles (1~16)
- */
-static int cmd_bitbang(struct jtag *jtag, int argc, char **argv)
-{
-    struct ls_jtag *ls_jtag = jtag_priv(jtag);
-    struct bitbang_packet bitbang;
-    struct tck_bitbang *bb;
-    u32 tms_pat, tdi_pat, n, i;
-    int ret;
-
-    if (argc != 4)
-        return -EINVAL;
-
-    ret = kstrtou32(argv[1], 0, &tms_pat);
-    if (ret) return -EINVAL;
-    ret = kstrtou32(argv[2], 0, &tdi_pat);
-    if (ret) return -EINVAL;
-    ret = kstrtou32(argv[3], 0, &n);
-    if (ret || n == 0 || n > 512)
-        return -EINVAL;
-
-    bb = kcalloc(n, sizeof(*bb), GFP_KERNEL);
-    if (!bb)
-        return -ENOMEM;
-
-    for (i = 0; i < n; i++) {
-        bb[i].tms = (tms_pat >> i) & 1;
-        bb[i].tdi = (tdi_pat >> i) & 1;
-    }
-    bitbang.length = n;
-    bitbang.data   = bb;
-
-    ret = ls_jtag_bitbang(jtag, &bitbang, bb);
-    if (ret) {
-        dev_err(ls_jtag->dev, "bitbang failed: %d\n", ret);
-        kfree(bb);
-        return ret;
-    }
-
-    for (i = 0; i < n; i++)
-        dev_info(ls_jtag->dev, "bitbang[%u]: tms=%u tdi=%u → tdo=%u\n",
-                 i, bb[i].tms, bb[i].tdi, bb[i].tdo);
-
-    kfree(bb);
-    return 0;
-}
-
-static struct jtag_debug_cmd debug_cmds[] = {
-    {"clk",     cmd_clk,     "clk <N> [tms] [tdi]  — TCK cycles with configurable TMS/TDI"},
-    {"tck_run", cmd_clk,     "tck_run <N>            — generate N TCK cycles (TMS=0)"},
-    {"trst",    cmd_trst,    "trst [0|1]              — read/write TRST"},
-    {"state",   cmd_state,   "state [reset|idle|seldr|cdr|sdr|ex1dr|pdr|ex2dr|udr|selir|cir|sir|ex1ir|pir|ex2ir|uir]"},
-    {"irq",     cmd_irq,     "irq                     — dump interrupt status"},
-    {"xfer",    cmd_xfer,    "xfer <ir|dr> <r|w|rw> <len> [val] [pre] [post] [fill]  — pre/post=pad bits, fill=0/1"},
-    {"bitbang", cmd_bitbang, "bitbang <tms> <tdi> <N>  — bitbang N cycles (1~512)"},
-};
-
-static int run_debug_cmd(struct jtag *jtag, char *buf)
-{
-    struct ls_jtag *ls_jtag = jtag_priv(jtag);
-
-    char *argv[8];
-    int argc = 0;
-    char *token;
-    int i;
-
-    while ((token = strsep(&buf, " \n")) != NULL) {
-        if (*token == '\0')
-            continue;
-
-        argv[argc++] = token;
-
-        if (argc >= ARRAY_SIZE(argv))
-            break;
-    }
-
-    if (argc == 0)
-        return -EINVAL;
-
-    for (i = 0; i < ARRAY_SIZE(debug_cmds); i++) {
-        if (!strcmp(argv[0], debug_cmds[i].name))
-            return debug_cmds[i].handler(jtag, argc, argv);
-    }
-
-    dev_warn(ls_jtag->dev, "unknown cmd: %s\n", argv[0]);
-    return -EINVAL;
-}
-
-static ssize_t debug_cmd_store(struct device *dev,
-                               struct device_attribute *attr,
-                               const char *buf,
-                               size_t count)
-{
-    struct jtag *jtag = dev_get_drvdata(dev);
-    char kbuf[128];
-
-    strncpy(kbuf, buf, sizeof(kbuf));
-    kbuf[sizeof(kbuf) - 1] = '\0';
-
-    run_debug_cmd(jtag, kbuf);
-
-    return count;
-}
-
-static ssize_t debug_cmd_show(struct device *dev, struct device_attribute *attr, char *buf)
-{
-    int i;
-    int len = 0;
-
-    for (i = 0; i < ARRAY_SIZE(debug_cmds); i++)
-        len += sprintf(buf + len, "%s : %s\n",
-                       debug_cmds[i].name,
-                       debug_cmds[i].help);
-
-    return len;
-}
 
 MODULE_DESCRIPTION("LinkedSemi JTAG Master Driver");
 MODULE_AUTHOR("Zhenye Tang");

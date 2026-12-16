@@ -13,73 +13,74 @@
 
 	soc {
 		ana_top_crg: ana-top-crg@a0002000 {
-			compatible = "linkedsemi,ls2010-ana-top-crg";
+			compatible = "syscon";
 			reg = <0x0 0xa0002000 0x0 0x1000>;
 		};
 
 		clk_cpu0: clock-controller@1300000 {
 			compatible = "linkedsemi,ls2010-cpu0-clk";
-			reg = <0x0 0x01300000 0x0 0x1000>;
 			#clock-cells = <1>;
+			linkedsemi,cpu0-sys = <&cpu0_sys>;
+			linkedsemi,ana-sys = <&ana_top_crg>;
 		};
 
 		clk_cpu1: clock-controller@60500000 {
 			compatible = "linkedsemi,ls2010-cpu1-clk";
-			reg = <0x0 0x60500000 0x0 0x1000>,
-			      <0x0 0x01300000 0x0 0x1000>;
 			#clock-cells = <1>;
+			linkedsemi,cpu1-sys = <&cpu1_sys>;
+			linkedsemi,aggr-sys = <&cpu0_sys>;
 		};
 
 		clk_ddr: clock-controller@a4020000 {
 			compatible = "linkedsemi,ls2010-ddr-clk";
-			reg = <0x0 0xa4020000 0x0 0x1000>,
-			      <0x0 0x60500000 0x0 0x1000>;
 			#clock-cells = <1>;
+			linkedsemi,ddr-sys = <&ddr_sys>;
+			linkedsemi,aggr-sys = <&cpu1_sys>;
 		};
 
 		clk_periph: clock-controller@96000000 {
 			compatible = "linkedsemi,ls2010-periph-clk";
-			reg = <0x0 0x96000000 0x0 0x1000>,
-			      <0x0 0x60500000 0x0 0x1000>;
 			#clock-cells = <1>;
+			linkedsemi,periph-sys = <&periph_sys>;
+			linkedsemi,aggr-sys = <&cpu1_sys>;
 		};
 
 		clk_pipe: clock-controller@90928000 {
 			compatible = "linkedsemi,ls2010-pipe-clk";
-			reg = <0x0 0x90928000 0x0 0x1000>,
-			      <0x0 0x60500000 0x0 0x1000>;
 			#clock-cells = <1>;
+			linkedsemi,pipe-sys = <&pipe_syscon>;
+			linkedsemi,aggr-sys = <&cpu1_sys>;
 		};
 
 		rst_cpu0: reset-controller@1300000 {
 			compatible = "linkedsemi,ls2010-cpu0-reset";
-			reg = <0x0 0x01300000 0x0 0x1000>;
 			#reset-cells = <1>;
+			linkedsemi,cpu0-sys = <&cpu0_sys>;
 		};
 
 		rst_cpu1: reset-controller@60500000 {
 			compatible = "linkedsemi,ls2010-cpu1-reset";
-			reg = <0x0 0x60500000 0x0 0x1000>;
 			#reset-cells = <1>;
+			linkedsemi,cpu1-sys = <&cpu1_sys>;
 		};
 
 		rst_ddr: reset-controller@a4020000 {
 			compatible = "linkedsemi,ls2010-ddr-reset";
-			reg = <0x0 0xa4020000 0x0 0x1000>;
 			#reset-cells = <1>;
+			linkedsemi,ddr-sys = <&ddr_sys>;
 		};
 
 		rst_periph: reset-controller@96000000 {
 			compatible = "linkedsemi,ls2010-periph-reset";
-			reg = <0x0 0x96000000 0x0 0x1000>;
 			#reset-cells = <1>;
+			linkedsemi,periph-sys = <&periph_sys>;
 		};
 
 		rst_pipe: reset-controller@90928000 {
 			compatible = "linkedsemi,ls2010-pipe-reset";
-			reg = <0x0 0x90928000 0x0 0x1000>,
-			      <0x0 0x60500000 0x0 0x1000>;
 			#reset-cells = <1>;
+			linkedsemi,pipe-sys = <&pipe_syscon>;
+			linkedsemi,aggr-sys = <&cpu1_sys>;
 		};
 	};
 };

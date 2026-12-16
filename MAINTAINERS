@@ -28404,6 +28404,25 @@ F:	include/linux/zswap.h
 F:	mm/zswap.c
 F:	tools/testing/selftests/cgroup/test_zswap.c
 
+LINKEDSEMI LS2010 SoC
+M:	JingchaoShi <jcshi@linkedsemi.com>
+S:	Maintained
+F:	Documentation/devicetree/bindings/clock/linkedsemi,ls2010-clk.yaml
+F:	Documentation/devicetree/bindings/gpio/linkedsemi,ls2010-gpio.yaml
+F:	Documentation/devicetree/bindings/i2c/linkedsemi,ls2010-i2c.yaml
+F:	Documentation/devicetree/bindings/mmc/linkedsemi,ls2010-dwcmshc.yaml
+F:	Documentation/devicetree/bindings/net/linkedsemi,ls2010-dwmac.yaml
+F:	Documentation/devicetree/bindings/pinctrl/linkedsemi,ls2010-pinctrl.yaml
+F:	Documentation/devicetree/bindings/reset/linkedsemi,ls2010-reset.yaml
+F:	arch/riscv/boot/dts/linkedsemi/
+F:	drivers/clk/linkedsemi/
+F:	drivers/gpio/linkedsemi/
+F:	drivers/i2c/busses/i2c_linkedsemi.c
+F:	drivers/mmc/host/sdhci-of-dwcmshc-ls2010.c
+F:	drivers/net/ethernet/stmicro/stmmac/dwmac-ls2010.c
+F:	drivers/pinctrl/linkedsemi/
+F:	drivers/reset/reset-ls2010.c
+
 SENARYTECH AUDIO CODEC DRIVER
 M:	bo liu <bo.liu@senarytech.com>
 S:	Maintained

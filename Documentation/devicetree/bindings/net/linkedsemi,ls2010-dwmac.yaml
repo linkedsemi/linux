@@ -1,0 +1,52 @@
+# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
+%YAML 1.2
+---
+$id: http://devicetree.org/schemas/net/linkedsemi,ls2010-dwmac.yaml#
+$schema: http://devicetree.org/meta-schemas/core.yaml#
+
+title: Linkedsemi LS2010 DWMAC ethernet controller
+
+maintainers:
+  - JingchaoShi <jcshi@linkedsemi.com>
+
+allOf:
+  - $ref: snps,dwmac.yaml#
+
+properties:
+  compatible:
+    oneOf:
+      - items:
+          - const: linkedsemi,ls2010-dwmac-rgmii
+          - const: snps,dwmac-5.20
+      - items:
+          - const: linkedsemi,ls2010-dwmac-sgmii
+          - const: snps,dwmac-5.20
+
+  reg:
+    maxItems: 1
+
+  linkedsemi,cpu0-sys:
+    $ref: /schemas/types.yaml#/definitions/phandle
+
+  linkedsemi,cpu1-sys:
+    $ref: /schemas/types.yaml#/definitions/phandle
+
+  linkedsemi,periph-sys:
+    $ref: /schemas/types.yaml#/definitions/phandle
+
+  linkedsemi,ana-pipe-sys:
+    $ref: /schemas/types.yaml#/definitions/phandle
+
+  linkedsemi,pcie2-phy-sys:
+    $ref: /schemas/types.yaml#/definitions/phandle
+
+  linkedsemi,awo-sys:
+    $ref: /schemas/types.yaml#/definitions/phandle
+
+required:
+  - compatible
+  - reg
+  - interrupts
+  - clocks
+
+additionalProperties: true

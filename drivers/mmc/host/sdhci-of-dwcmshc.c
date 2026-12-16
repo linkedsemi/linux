@@ -11,18 +11,14 @@
 #include <linux/arm-smccc.h>
 #include <linux/bitfield.h>
 #include <linux/clk.h>
-#include <linux/delay.h>
 #include <linux/dma-mapping.h>
 #include <linux/iopoll.h>
 #include <linux/kernel.h>
-#include <linux/mfd/syscon.h>
-#include <linux/mmc/mmc.h>
 #include <linux/module.h>
 #include <linux/of.h>
 #include <linux/platform_device.h>
 #include <linux/pm_domain.h>
 #include <linux/pm_runtime.h>
-#include <linux/regmap.h>
 #include <linux/reset.h>
 #include <linux/sizes.h>
 
@@ -42,58 +38,7 @@
 #define DWCMSHC_EMMC_CONTROL		0x2c
 #define DWCMSHC_CARD_IS_EMMC		BIT(0)
 #define DWCMSHC_ENHANCED_STROBE		BIT(8)
-#define DWCMSHC_EMMC_RST_N		BIT(2)
-#define DWCMSHC_EMMC_RST_N_OE		BIT(3)
 #define DWCMSHC_EMMC_ATCTRL		0x40
-/*
- * Linkedsemi LS2010 vendor registers. They live in DWC MSHC vendor area 1,
- * whose base is fixed at 0x500 on this SoC (SDK: DWC_MSHC_PTR_VENDOR1).
- * MSHC_CTRL_R bit0 is CMD_CONFLICT_CHECK (reset value 1), EMMC_CTRL_R is
- * EMMC_BOOT_CTRL in the DV: bit0 CARD_IS_EMMC (reset value 0), bit2
- * EMMC_RST_N (reset value 1), bit3 EMMC_RST_N_OE (reset value 1).
- */
-#define DWCMSHC_LS_MSHC_CTRL_R		0x508
-#define DWCMSHC_LS_CMD_CONFLICT_CHECK	BIT(0)
-#define DWCMSHC_LS_EMMC_CTRL_R		0x52C
-#define DWCMSHC_LS_EMMC_CTL0		0x138
-#define DWCMSHC_LS_EMMC_CTL0_STABLE_MASK	GENMASK(25, 21)
-#define DWCMSHC_LS_EMMC_CTL0_OVERRIDE_MASK	GENMASK(29, 26)
-#define DWCMSHC_LS_EMMC_CTL0_STABLE	(BIT(21) | BIT(22) | BIT(23) | BIT(24) | BIT(25))
-#define DWCMSHC_LS_EMMC_CTL0_OVERRIDE	(BIT(26) | BIT(28))
-#define DWCMSHC_LS_EMMC_CTL0_MASK	(DWCMSHC_LS_EMMC_CTL0_STABLE_MASK | \
-					 DWCMSHC_LS_EMMC_CTL0_OVERRIDE_MASK)
-#define DWCMSHC_LS_EMMC_CTL0_VALUE	(DWCMSHC_LS_EMMC_CTL0_STABLE | \
-					 DWCMSHC_LS_EMMC_CTL0_OVERRIDE)
-
-/*
- * Linkedsemi LS2010 card clock generation.  The SDCLK pin is not driven by
- * the SDHCI divider at all: every card clock comes from PIPE_SYS
- *
- *     PIPE_SYS+0x7c  clk_cclk_tx source select (2 = CPLL, 200 MHz here)
- *     PIPE_SYS+0x80  clk_cclk_tx divider, base = 200 MHz / (val + 1), 10 bit
- *     PIPE_SYS+0x94  clk_cclk_rx source select (2 = CPLL, 4 = pad sd_clk)
- *     PIPE_SYS+0x98  clk_cclk_rx divider, rx clock = source / (val + 1)
- *     PIPE_SYS+0x144 tx delay line control (bit 25 invert, bit 26 manual)
- *     PIPE_SYS+0x148 tx/rx delay line taps
- *
- * FREQ_SEL in SDHCI CLOCK_CONTROL is ignored by this SoC: the measured
- * throughput is identical for FREQ_SEL 0 and 1 at the same divider value,
- * so SDCLK == base.  The driver therefore keeps host->max_clk equal to the
- * base clock it programmed and lets the SDHCI core write FREQ_SEL 0.
- *
- * The delay line taps come from the LS2010 eMMC reference.  The inverted
- * passthrough path is only used at identification and the lowest gears: on
- * this board it delivers half the expected rate from 40 MHz on (16.7 MB/s
- * instead of 30 MB/s), while the manual delay line with TX tap 54 stays error
- * free at 40, 50, 66.7 and 100 MHz.
- */
-#define DWCMSHC_LS_PIPE_TX_CFG		0x144
-#define DWCMSHC_LS_PIPE_TAP		0x148
-#define DWCMSHC_LS_PIPE_CTRL		0x14c
-#define DWCMSHC_LS_TAP_PRELOAD		0x00040080u
-#define DWCMSHC_LS_TX_SRC_HZ		200000000u
-#define DWCMSHC_LS_SETTLE_US		1100u
-#define DWCMSHC_LS_RELOAD		2
 /* Tuning and auto-tuning fields in AT_CTRL_R control register */
 #define AT_CTRL_AT_EN			BIT(0) /* autotuning is enabled */
 #define AT_CTRL_CI_SEL			BIT(1) /* interval to drive center phase select */
@@ -272,21 +217,6 @@ struct rk35xx_priv {
 	u8 txclk_tapnum;
 };
 
-struct linkedsemi_priv {
-	bool vendor_init_done;
-	struct regmap *pipe;
-	u32 tx_div;
-	struct clk_bulk_data clks[6];
-	struct reset_control *rst[6];
-	struct clk *cpll_clk;
-	struct clk *pad_clk;
-	struct clk *xtal_clk;
-	struct clk *tx_mux;
-	struct clk *rx_mux;
-	struct clk *core_mux;
-	struct clk *tm_mux;
-};
-
 #define DWCMSHC_MAX_OTHER_CLKS 3
 
 struct dwcmshc_priv {
@@ -370,377 +300,6 @@ static void dwcmshc_reset(struct sdhci_host *host, u8 mask)
 	 */
 	if (mask & SDHCI_RESET_CMD)
 		sdhci_writel(host, SDHCI_INT_RESPONSE, SDHCI_INT_STATUS);
-}
-
-/*
- * Restore the two Linkedsemi vendor settings that SDHCI_RESET_ALL wipes out.
- * The SoC boot flow (E906 bootrom/Zephyr) configures them once and the SDK
- * never issues SDHCI_RESET_ALL, while the Linux SDHCI core resets the whole
- * controller from sdhci_read_caps(). Without these writes the controller
- * rejects the first commands (CMD_CONFLICT_CHECK defaults to 1) and does not
- * drive the card as eMMC (CARD_IS_EMMC defaults to 0).
- */
-static void dwcmshc_ls_vendor_init(struct sdhci_host *host,
-				   struct dwcmshc_priv *dwc_priv)
-{
-	struct linkedsemi_priv *priv = dwc_priv->priv;
-	u16 mshc_ctrl, emmc_ctrl;
-
-	mshc_ctrl = sdhci_readw(host, DWCMSHC_LS_MSHC_CTRL_R);
-	sdhci_writew(host, mshc_ctrl & ~DWCMSHC_LS_CMD_CONFLICT_CHECK,
-		     DWCMSHC_LS_MSHC_CTRL_R);
-
-	/*
-	 * Keep EMMC_RST_N and EMMC_RST_N_OE asserted (deasserted reset) so
-	 * that the device is never held in reset even if a future reset
-	 * policy changes their value; 0xd is the value used by the SDK.
-	 */
-	emmc_ctrl = sdhci_readw(host, DWCMSHC_LS_EMMC_CTRL_R);
-	emmc_ctrl |= DWCMSHC_CARD_IS_EMMC | DWCMSHC_EMMC_RST_N |
-		     DWCMSHC_EMMC_RST_N_OE;
-	sdhci_writew(host, emmc_ctrl, DWCMSHC_LS_EMMC_CTRL_R);
-
-	if (!priv->pipe) {
-		dev_warn_once(mmc_dev(host->mmc),
-			      "PIPE_SYS unavailable, EMMC_CTL0 soft signals skipped\n");
-	} else {
-		int err;
-		u32 ctl0;
-
-		err = regmap_update_bits(priv->pipe, DWCMSHC_LS_EMMC_CTL0,
-					 DWCMSHC_LS_EMMC_CTL0_MASK,
-					 DWCMSHC_LS_EMMC_CTL0_VALUE);
-		if (err) {
-			dev_err(mmc_dev(host->mmc),
-				"failed to set EMMC_CTL0 soft signals: %d\n", err);
-		} else if (regmap_read(priv->pipe, DWCMSHC_LS_EMMC_CTL0, &ctl0)) {
-			dev_err(mmc_dev(host->mmc),
-				"failed to read EMMC_CTL0 soft signals\n");
-		} else if ((ctl0 & DWCMSHC_LS_EMMC_CTL0_MASK) !=
-			   DWCMSHC_LS_EMMC_CTL0_VALUE) {
-			dev_err(mmc_dev(host->mmc),
-				"EMMC_CTL0 soft-signal mismatch: 0x%08x\n", ctl0);
-		}
-	}
-
-	if (!priv->vendor_init_done) {
-		priv->vendor_init_done = true;
-		dev_info(mmc_dev(host->mmc),
-			 "vendor init: MSHC_CTRL_R=0x%04x EMMC_CTRL_R=0x%04x\n",
-			 sdhci_readw(host, DWCMSHC_LS_MSHC_CTRL_R),
-			 sdhci_readw(host, DWCMSHC_LS_EMMC_CTRL_R));
-	}
-}
-
-static void dwcmshc_ls_sdhci_reset(struct sdhci_host *host, u8 mask)
-{
-	struct sdhci_pltfm_host *pltfm_host = sdhci_priv(host);
-	struct dwcmshc_priv *dwc_priv = sdhci_pltfm_priv(pltfm_host);
-
-	dwcmshc_reset(host, mask);
-
-	if (dwc_priv->flags & FLAG_IO_FIXED_1V8) {
-		u16 ctrl_2 = sdhci_readw(host, SDHCI_HOST_CONTROL2);
-
-		if (!(ctrl_2 & SDHCI_CTRL_VDD_180)) {
-			ctrl_2 |= SDHCI_CTRL_VDD_180;
-			sdhci_writew(host, ctrl_2, SDHCI_HOST_CONTROL2);
-		}
-	}
-
-	if (mask & SDHCI_RESET_ALL)
-		dwcmshc_ls_vendor_init(host, dwc_priv);
-}
-
-/*
- * Delay line and RX clock gear table.  The bound is the highest SDCLK the
- * entry applies to; the last entry covers everything above.
- */
-struct dwcmshc_ls_gear {
-	unsigned int max_hz;
-	u32 tx_cfg;
-	u32 tap;
-	u32 rx_src;
-	u32 rx_div;
-};
-
-static const struct dwcmshc_ls_gear dwcmshc_ls_gears[] = {
-	{  25000000u, 0x02000000u, 0x00000000u, 4u, 0u },
-	{  66666667u, 0x04000000u, 0x00020436u, 2u, 3u },
-};
-
-static const struct dwcmshc_ls_gear *dwcmshc_ls_gear(unsigned int hz)
-{
-	size_t i;
-
-	for (i = 0; i + 1 < ARRAY_SIZE(dwcmshc_ls_gears); i++)
-		if (hz <= dwcmshc_ls_gears[i].max_hz)
-			return &dwcmshc_ls_gears[i];
-
-	return &dwcmshc_ls_gears[ARRAY_SIZE(dwcmshc_ls_gears) - 1];
-}
-
-/*
- * One complete delay line load: both clock gates off, the four clock source
- * and divider registers, the preloaded tap value, then both gates on and the
- * final tap value.  The preload marker forces the delay line to re-latch.
- */
-static void dwcmshc_ls_phy_load(struct device *dev,
-				 struct linkedsemi_priv *priv,
-				 const struct dwcmshc_ls_gear *gear)
-{
-	struct regmap *pipe = priv->pipe;
-	u32 val;
-	int ret = 0;
-
-	regmap_write(pipe, DWCMSHC_LS_PIPE_TX_CFG, gear->tx_cfg);
-	regmap_write(pipe, DWCMSHC_LS_PIPE_TAP, gear->tap | DWCMSHC_LS_TAP_PRELOAD);
-	regmap_write(pipe, DWCMSHC_LS_PIPE_TAP, gear->tap);
-	regmap_write(pipe, DWCMSHC_LS_PIPE_CTRL, 0);
-
-	if (regmap_read(pipe, DWCMSHC_LS_PIPE_TX_CFG, &val) || val != gear->tx_cfg)
-		ret = -EINVAL;
-	if (regmap_read(pipe, DWCMSHC_LS_PIPE_TAP, &val) || val != gear->tap)
-		ret = -EINVAL;
-	if (ret)
-		dev_warn(dev, "delay line load did not stick\n");
-}
-
-static void dwcmshc_ls_set_clock(struct sdhci_host *host, unsigned int clock)
-{
-	struct sdhci_pltfm_host *pltfm_host = sdhci_priv(host);
-	struct dwcmshc_priv *dwc_priv = sdhci_pltfm_priv(pltfm_host);
-	struct linkedsemi_priv *priv = dwc_priv->priv;
-	const struct dwcmshc_ls_gear *gear;
-	struct clk *tx_clk, *rx_clk;
-	unsigned int base, rx_hz;
-	int err, i;
-
-	if (!priv || !clock) {
-		sdhci_set_clock(host, clock);
-		return;
-	}
-
-	tx_clk = priv->clks[4].clk;
-	rx_clk = priv->clks[5].clk;
-
-	for (i = 0; i < DWCMSHC_LS_RELOAD; i++) {
-		clk_disable_unprepare(tx_clk);
-		clk_disable_unprepare(rx_clk);
-
-		err = clk_set_rate(tx_clk, clock);
-		if (err)
-			dev_err(mmc_dev(host->mmc), "tx clk rate %u failed: %d\n",
-				clock, err);
-		base = clk_get_rate(tx_clk);
-		gear = dwcmshc_ls_gear(base);
-
-		if (gear->rx_src == 2u) {
-			err = clk_set_parent(priv->rx_mux, priv->cpll_clk);
-			rx_hz = DWCMSHC_LS_TX_SRC_HZ / (gear->rx_div + 1u);
-		} else {
-			err = clk_set_parent(priv->rx_mux, priv->pad_clk);
-			rx_hz = 25000000u;
-		}
-		if (err)
-			dev_err(mmc_dev(host->mmc), "rx mux select failed: %d\n", err);
-		err = clk_set_rate(rx_clk, rx_hz);
-		if (err)
-			dev_err(mmc_dev(host->mmc), "rx clk rate %u failed: %d\n",
-				rx_hz, err);
-
-		host->max_clk = base;
-		host->mmc->actual_clock = base;
-
-		sdhci_writew(host, 0, SDHCI_CLOCK_CONTROL);
-		sdhci_writew(host, SDHCI_CLOCK_INT_EN | SDHCI_CLOCK_PLL_EN,
-			     SDHCI_CLOCK_CONTROL);
-		err = clk_prepare_enable(tx_clk);
-		if (err)
-			dev_err(mmc_dev(host->mmc), "tx clk enable failed: %d\n", err);
-		err = clk_prepare_enable(rx_clk);
-		if (err)
-			dev_err(mmc_dev(host->mmc), "rx clk enable failed: %d\n", err);
-
-		if (priv->pipe)
-			dwcmshc_ls_phy_load(mmc_dev(host->mmc), priv, gear);
-
-		sdhci_writew(host, SDHCI_CLOCK_INT_EN | SDHCI_CLOCK_CARD_EN |
-				    SDHCI_CLOCK_PLL_EN,
-			     SDHCI_CLOCK_CONTROL);
-		udelay(DWCMSHC_LS_SETTLE_US);
-	}
-
-	if (priv->tx_div != base) {
-		dev_info(mmc_dev(host->mmc),
-			 "sdclk %u Hz: tx %lu Hz rx %lu Hz tap=0x%x rx=%u/%u\n",
-			 clock, clk_get_rate(tx_clk), clk_get_rate(rx_clk),
-			 gear->tap, gear->rx_src, gear->rx_div);
-		priv->tx_div = base;
-	}
-}
-
-static int dwcmshc_ls_init(struct device *dev, struct sdhci_host *host,
-			   struct dwcmshc_priv *dwc_priv)
-{
-	static const char * const clk_names[] = {
-		"axi", "ahb", "core", "tm", "tx", "rx",
-	};
-	static const char * const rst_names[] = {
-		"axi", "ahb", "core", "tx", "tm", "rx",
-	};
-	struct linkedsemi_priv *priv;
-	int i, err;
-
-	priv = devm_kzalloc(dev, sizeof(*priv), GFP_KERNEL);
-	if (!priv)
-		return -ENOMEM;
-
-	dwc_priv->priv = priv;
-	if (device_property_read_bool(dev, "linkedsemi,io-fixed-1v8")) {
-		dwc_priv->flags |= FLAG_IO_FIXED_1V8;
-		host->flags &= ~SDHCI_SIGNALING_330;
-		host->flags |= SDHCI_SIGNALING_180;
-	} else {
-		dwc_priv->flags &= ~FLAG_IO_FIXED_1V8;
-	}
-
-	for (i = 0; i < 6; i++)
-		priv->clks[i].id = clk_names[i];
-	err = devm_clk_bulk_get(dev, 6, priv->clks);
-	if (err)
-		return dev_err_probe(dev, err, "failed to get eMMC clocks\n");
-
-	for (i = 0; i < 6; i++) {
-		priv->rst[i] = devm_reset_control_get_exclusive(dev, rst_names[i]);
-		if (IS_ERR(priv->rst[i]))
-			return dev_err_probe(dev, PTR_ERR(priv->rst[i]),
-					     "failed to get reset %s\n", rst_names[i]);
-	}
-
-	priv->cpll_clk = clk_get(NULL, "clk_cpll_200m");
-	if (IS_ERR(priv->cpll_clk))
-		return dev_err_probe(dev, PTR_ERR(priv->cpll_clk),
-				     "failed to get cpll 200m\n");
-	priv->xtal_clk = devm_clk_get(dev, "xtal25");
-	if (IS_ERR(priv->xtal_clk))
-		return dev_err_probe(dev, PTR_ERR(priv->xtal_clk),
-				     "failed to get xtal 25m\n");
-	priv->pad_clk = clk_get(NULL, "emmc_pad_clk");
-	if (IS_ERR(priv->pad_clk))
-		return dev_err_probe(dev, PTR_ERR(priv->pad_clk),
-				     "failed to get emmc pad clock\n");
-	priv->tx_mux = clk_get(NULL, "emmc_tx_mux");
-	if (IS_ERR(priv->tx_mux))
-		return dev_err_probe(dev, PTR_ERR(priv->tx_mux),
-				     "failed to get emmc tx mux\n");
-	priv->rx_mux = clk_get(NULL, "emmc_rx_mux");
-	if (IS_ERR(priv->rx_mux))
-		return dev_err_probe(dev, PTR_ERR(priv->rx_mux),
-				     "failed to get emmc rx mux\n");
-	priv->core_mux = clk_get(NULL, "emmc_core_mux");
-	if (IS_ERR(priv->core_mux))
-		return dev_err_probe(dev, PTR_ERR(priv->core_mux),
-				     "failed to get emmc core mux\n");
-	priv->tm_mux = clk_get(NULL, "emmc_tm_mux");
-	if (IS_ERR(priv->tm_mux))
-		return dev_err_probe(dev, PTR_ERR(priv->tm_mux),
-				     "failed to get emmc tm mux\n");
-
-	for (i = 0; i < 6; i++) {
-		err = reset_control_assert(priv->rst[i]);
-		if (err)
-			return dev_err_probe(dev, err, "failed to assert reset %s\n",
-					     rst_names[i]);
-	}
-	udelay(20);
-
-	err = clk_set_parent(priv->tx_mux, priv->cpll_clk);
-	if (err)
-		return dev_err_probe(dev, err, "failed to select tx mux\n");
-	err = clk_set_parent(priv->core_mux, priv->cpll_clk);
-	if (err)
-		return dev_err_probe(dev, err, "failed to select core mux\n");
-	err = clk_set_parent(priv->tm_mux, priv->xtal_clk);
-	if (err)
-		return dev_err_probe(dev, err, "failed to select tm mux\n");
-	err = clk_set_parent(priv->rx_mux, priv->pad_clk);
-	if (err)
-		return dev_err_probe(dev, err, "failed to select rx mux\n");
-
-	err = clk_set_rate(priv->clks[2].clk, DWCMSHC_LS_TX_SRC_HZ);
-	if (err)
-		return dev_err_probe(dev, err, "failed to set core clock\n");
-	err = clk_set_rate(priv->clks[3].clk, 25000000u);
-	if (err)
-		return dev_err_probe(dev, err, "failed to set tm clock\n");
-	err = clk_set_rate(priv->clks[4].clk, 400000u);
-	if (err)
-		return dev_err_probe(dev, err, "failed to set tx clock\n");
-	err = clk_set_rate(priv->clks[5].clk, 25000000u);
-	if (err)
-		return dev_err_probe(dev, err, "failed to set rx clock\n");
-
-	err = clk_bulk_prepare_enable(6, priv->clks);
-	if (err)
-		return dev_err_probe(dev, err, "failed to enable eMMC clocks\n");
-	udelay(20);
-
-	for (i = 0; i < 6; i++) {
-		err = reset_control_deassert(priv->rst[i]);
-		if (err)
-			return dev_err_probe(dev, err, "failed to deassert reset %s\n",
-					     rst_names[i]);
-	}
-	udelay(20);
-
-	priv->pipe = syscon_regmap_lookup_by_phandle(dev->of_node,
-						     "linkedsemi,pipe-sys");
-	if (IS_ERR(priv->pipe)) {
-		dev_warn(dev, "no linkedsemi,pipe-sys, vendor PHY registers unavailable\n");
-		priv->pipe = NULL;
-	}
-
-	dev_info(dev, "framework clocks tx=%lu rx=%lu core=%lu tm=%lu\n",
-		 clk_get_rate(priv->clks[4].clk),
-		 clk_get_rate(priv->clks[5].clk),
-		 clk_get_rate(priv->clks[2].clk),
-		 clk_get_rate(priv->clks[3].clk));
-	dev_info(dev, "vendor area1 base 0x%x\n", dwc_priv->vendor_specific_area1);
-
-	return 0;
-}
-
-/*
- * sdhci_setup_host() clamps f_max down to the clock that sdhci_get_max_clock()
- * reports, which is the divider left over from the vendor init.  Restore the
- * device tree ceiling so that the core asks for the transfer rate once the
- * card has been identified; dwcmshc_ls_set_clock() then programs it.
- */
-static void dwcmshc_ls_postinit(struct sdhci_host *host,
-				struct dwcmshc_priv *dwc_priv)
-{
-	struct linkedsemi_priv *priv = dwc_priv->priv;
-	struct device *dev = mmc_dev(host->mmc);
-	u32 max_hz;
-
-	if (!priv->pipe)
-		return;
-
-	if (device_property_read_u32(dev, "max-frequency", &max_hz)) {
-		dev_warn(dev, "no max-frequency, keeping %u Hz\n",
-			 host->mmc->f_max);
-		return;
-	}
-
-	dev_info(dev, "caps 0x%08x caps1 0x%08x flags 0x%x version %u\n",
-		 host->caps, host->caps1, host->flags, host->version);
-
-	if (max_hz > host->mmc->f_max) {
-		host->mmc->f_max = max_hz;
-		dev_info(dev, "max sdclk %u Hz, identify base %u Hz\n",
-			 max_hz, host->max_clk);
-	}
 }
 
 static unsigned int dwcmshc_get_max_clock(struct sdhci_host *host)
@@ -1571,16 +1130,6 @@ static const struct sdhci_ops sdhci_dwcmshc_ops = {
 	.irq			= dwcmshc_cqe_irq_handler,
 };
 
-static const struct sdhci_ops sdhci_dwcmshc_ls_ops = {
-	.set_clock		= dwcmshc_ls_set_clock,
-	.set_bus_width		= sdhci_set_bus_width,
-	.set_uhs_signaling	= dwcmshc_set_uhs_signaling,
-	.get_max_clock		= dwcmshc_get_max_clock,
-	.reset			= dwcmshc_ls_sdhci_reset,
-	.adma_write_desc	= dwcmshc_adma_write_desc,
-	.irq			= dwcmshc_cqe_irq_handler,
-};
-
 #ifdef CONFIG_ACPI
 static void dwcmshc_bf3_hw_reset(struct sdhci_host *host)
 {
@@ -1651,16 +1200,6 @@ static const struct dwcmshc_pltfm_data sdhci_dwcmshc_pdata = {
 		.quirks = SDHCI_QUIRK_CAP_CLOCK_BASE_BROKEN,
 		.quirks2 = SDHCI_QUIRK2_PRESET_VALUE_BROKEN,
 	},
-};
-
-static const struct dwcmshc_pltfm_data sdhci_dwcmshc_ls_pdata = {
-	.pdata = {
-		.ops = &sdhci_dwcmshc_ls_ops,
-		.quirks = SDHCI_QUIRK_CAP_CLOCK_BASE_BROKEN,
-		.quirks2 = SDHCI_QUIRK2_PRESET_VALUE_BROKEN,
-	},
-	.init = dwcmshc_ls_init,
-	.postinit = dwcmshc_ls_postinit,
 };
 
 #ifdef CONFIG_ACPI
@@ -1809,10 +1348,6 @@ static const struct of_device_id sdhci_dwcmshc_dt_ids[] = {
 		.data = &sdhci_dwcmshc_pdata,
 	},
 	{
-		.compatible = "linkedsemi,dwcmshc-sdhci",
-		.data = &sdhci_dwcmshc_ls_pdata,
-	},
-	{
 		.compatible = "sophgo,cv1800b-dwcmshc",
 		.data = &sdhci_dwcmshc_cv18xx_pdata,
 	},
@@ -1852,7 +1387,7 @@ static int dwcmshc_probe(struct platform_device *pdev)
 	const struct dwcmshc_pltfm_data *pltfm_data;
 	int err;
 	u32 extra, caps;
-
+	bool bus_clk_enabled = false;
 	pltfm_data = device_get_match_data(&pdev->dev);
 	if (!pltfm_data) {
 		dev_err(&pdev->dev, "Error: No device match data found\n");
@@ -1885,9 +1420,21 @@ static int dwcmshc_probe(struct platform_device *pdev)
 		if (err)
 			return err;
 
-		priv->bus_clk = devm_clk_get(dev, "bus");
-		if (!IS_ERR(priv->bus_clk))
-			clk_prepare_enable(priv->bus_clk);
+		priv->bus_clk = devm_clk_get_optional(dev, "bus");
+		if (IS_ERR(priv->bus_clk)) {
+			err = PTR_ERR(priv->bus_clk);
+			priv->bus_clk = NULL;
+			dev_err(dev, "failed to get bus clk: %d\n", err);
+			goto err_clk;
+		}
+		if (priv->bus_clk) {
+			err = clk_prepare_enable(priv->bus_clk);
+			if (err) {
+				dev_err(dev, "failed to enable bus clk: %d\n", err);
+				goto err_clk;
+			}
+			bus_clk_enabled = true;
+		}
 	}
 
 	err = mmc_of_parse(host->mmc);
@@ -1954,7 +1501,8 @@ err_rpm:
 	pm_runtime_put_noidle(dev);
 err_clk:
 	clk_disable_unprepare(pltfm_host->clk);
-	clk_disable_unprepare(priv->bus_clk);
+	if (bus_clk_enabled)
+		clk_disable_unprepare(priv->bus_clk);
 	clk_bulk_disable_unprepare(priv->num_other_clks, priv->other_clks);
 	return err;
 }
@@ -1985,7 +1533,8 @@ static void dwcmshc_remove(struct platform_device *pdev)
 	dwcmshc_disable_card_clk(host);
 
 	clk_disable_unprepare(pltfm_host->clk);
-	clk_disable_unprepare(priv->bus_clk);
+	if (priv->bus_clk)
+		clk_disable_unprepare(priv->bus_clk);
 	clk_bulk_disable_unprepare(priv->num_other_clks, priv->other_clks);
 }
 
@@ -2009,9 +1558,8 @@ static int dwcmshc_suspend(struct device *dev)
 		return ret;
 
 	clk_disable_unprepare(pltfm_host->clk);
-	if (!IS_ERR(priv->bus_clk))
+	if (priv->bus_clk)
 		clk_disable_unprepare(priv->bus_clk);
-
 	clk_bulk_disable_unprepare(priv->num_other_clks, priv->other_clks);
 
 	return ret;
@@ -2028,7 +1576,7 @@ static int dwcmshc_resume(struct device *dev)
 	if (ret)
 		return ret;
 
-	if (!IS_ERR(priv->bus_clk)) {
+	if (priv->bus_clk) {
 		ret = clk_prepare_enable(priv->bus_clk);
 		if (ret)
 			goto disable_clk;
@@ -2053,7 +1601,7 @@ static int dwcmshc_resume(struct device *dev)
 disable_other_clks:
 	clk_bulk_disable_unprepare(priv->num_other_clks, priv->other_clks);
 disable_bus_clk:
-	if (!IS_ERR(priv->bus_clk))
+	if (priv->bus_clk)
 		clk_disable_unprepare(priv->bus_clk);
 disable_clk:
 	clk_disable_unprepare(pltfm_host->clk);

@@ -210,6 +210,7 @@ config DWMAC_LS2010
 	tristate "LinkedSemi LS2010 dwmac support"
 	depends on OF && HAS_IOMEM
 	depends on STMMAC_PLATFORM
+	depends on ARCH_LINKEDSEMI || COMPILE_TEST
 	select MFD_SYSCON
 	help
 	  Support for ethernet controllers on LinkedSemi LS2010 SoCs.

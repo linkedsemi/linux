@@ -17,6 +17,7 @@
 		bootargs = "earlycon console=ttyS0,115200 norandmaps no4lvl loglevel=8";
 		stdout-path = &uart12;
 	};
+
 };
 
 /* All functional nodes */
@@ -38,8 +39,28 @@
 &caseopen { status = "okay"; };
 &i2c0 {
 	status = "okay";
-	ipmb@10 { status = "disabled"; };
-	mctp@30 { status = "disabled"; };
+	mctp-controller;
+	ipmb@10 {
+		compatible = "ipmb-dev";
+		reg = <0x10>;
+		i2c-protocol;
+		status = "disabled";
+	};
+
+	ipmi-ipmb@40 {
+		compatible = "ipmi-ipmb";
+		device_type = "ipmi";
+		reg = <0x40>;
+		bmcaddr = /bits/ 8 <0x20>;
+		retry-time = <250>;
+		max-retries = <1>;
+	};
+
+	mctp@30 {
+		compatible = "mctp-i2c-controller";
+		reg = <(0x30 | I2C_OWN_SLAVE_ADDRESS)>;
+		status = "disabled";
+	};
 	eeprom@50 {
 		compatible = "atmel,24c32";
 		reg = <0x50>;
@@ -85,6 +106,10 @@
 		reg = <0x50>;
 		pagesize = <32>;
 	};
+	pmbus@58 { compatible = "pmbus"; reg = <0x58>; };
+	pmbus@59 { compatible = "pmbus"; reg = <0x59>; };
+	pmbus@5a { compatible = "pmbus"; reg = <0x5a>; };
+	pmbus@5b { compatible = "pmbus"; reg = <0x5b>; };
 };
 &i2c6 {
 	status = "okay";
@@ -117,6 +142,12 @@
 		reg = <0x50>;
 		pagesize = <32>;
 	};
+	expander@20 {
+		compatible = "nxp,pca9554";
+		reg = <0x20>;
+		gpio-controller;
+		#gpio-cells = <2>;
+	};
 };
 &i2c10 {
 	status = "okay";
@@ -134,12 +165,37 @@
 		pagesize = <32>;
 	};
 };
-&i2c12 { status = "okay"; };
-&i2c13 { status = "okay"; };
-&i2c14 { status = "okay"; };
-&i2c15 { status = "okay"; };
+&i2c12 {
+	status = "okay";
+	temperature-sensor@48 {
+		compatible = "nxp,p3t1750";
+		reg = <0x48>;
+	};
+};
+&i2c13 {
+	status = "okay";
+	temperature-sensor@48 {
+		compatible = "nxp,p3t1750";
+		reg = <0x48>;
+	};
+};
+&i2c14 {
+	status = "okay";
+	temperature-sensor@48 {
+		compatible = "nxp,p3t1750";
+		reg = <0x48>;
+	};
+};
+&i2c15 {
+	status = "okay";
+	temperature-sensor@48 {
+		compatible = "nxp,p3t1750";
+		reg = <0x48>;
+	};
+};
 &i3c0 {
 	status = "okay";
+	mctp-controller;
 	i3c-scl-hz = <12500000>;
 	i2c-scl-hz = <1000000>;
 	linkedsemi,sclh-ns = <100>;
