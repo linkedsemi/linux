@@ -67,6 +67,7 @@
 				"zfh","zfhmin","zba","zbb","zbc","zbs","zbkc","zkt","sscofpmf","sstc","svinval","svnapot","svpbmt",
 				"xtheadc","xtheadvdot","zicntr","zicsr","zifencei","zihpm";
 			riscv,cbom-block-size = <64>;
+			riscv,cbop-block-size = <64>;
 			riscv,cboz-block-size = <64>;
 			reg = <0>;
 			i-cache-block-size = <64>;
@@ -95,6 +96,7 @@
 				"zfh","zfhmin","zba","zbb","zbc","zbs","zbkc","zkt","sscofpmf","sstc","svinval","svnapot","svpbmt",
 				"xtheadc","xtheadvdot","zicntr","zicsr","zifencei","zihpm";
 			riscv,cbom-block-size = <64>;
+			riscv,cbop-block-size = <64>;
 			riscv,cboz-block-size = <64>;
 			reg = <1>;
 			i-cache-block-size = <64>;
@@ -123,6 +125,7 @@
 				"zfh","zfhmin","zba","zbb","zbc","zbs","zbkc","zkt","sscofpmf","sstc","svinval","svnapot","svpbmt",
 				"xtheadc","xtheadvdot","zicntr","zicsr","zifencei","zihpm";
 			riscv,cbom-block-size = <64>;
+			riscv,cbop-block-size = <64>;
 			riscv,cboz-block-size = <64>;
 			reg = <2>;
 			i-cache-block-size = <64>;
@@ -151,6 +154,7 @@
 				"zfh","zfhmin","zba","zbb","zbc","zbs","zbkc","zkt","sscofpmf","sstc","svinval","svnapot","svpbmt",
 				"xtheadc","xtheadvdot","zicntr","zicsr","zifencei","zihpm";
 			riscv,cbom-block-size = <64>;
+			riscv,cbop-block-size = <64>;
 			riscv,cboz-block-size = <64>;
 			reg = <3>;
 			i-cache-block-size = <64>;
