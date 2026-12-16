@@ -200,7 +200,8 @@
 	i3c_clk: i3c-clock {
 		compatible = "fixed-clock";
 		#clock-cells = <0>;
-		clock-frequency = <12500000>;
+		/* I3C0..15 core clock: bpll_100m direct (no mux), 100 MHz */
+		clock-frequency = <100000000>;
 	};
 
 	soc {

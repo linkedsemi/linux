@@ -1,12 +1,10 @@
 // SPDX-License-Identifier: GPL-2.0
 /*
- * apb_i3c — Linux I3C master driver for the AC7Z100B PL core `apb_i3c`.
+ * Linux I3C master driver for the Linkedsemi LS2010 I3C controller.
  *
- * 硬件：base 0x42000000（4KB，APB3，经 axi_apb_bridge 挂 PS M_AXI_GP0）
- * 寄存器映射与操作序列来自 Zephyr 侧 i3c_linkedsemi.c（drivers/i3c/ls_i3c/）
- *
- * 已实现：bus_init/cleanup、do_daa、send_ccc_cmd（广播 + 直连）、
- * priv_xfers、i2c_xfers、IBI 五个回调、set_speed、supports_ccc_cmd。
+ * Implements bus init/cleanup, DAA, broadcast and directed CCCs, private
+ * and I2C-compatible transfers, IBI, open-drain speed control and CCC
+ * capability reporting.
  */
 
 #include <linux/bitfield.h>
@@ -26,10 +24,8 @@
 #include <linux/string.h>
 
 #define DRV_NAME	"linkedsemi-i3c-master"
-#define APB_I3C_SIZE	0x1000
-
 /* ------------------------------------------------------------------ */
-/* 寄存器偏移（来源：Zephyr drivers/i3c/ls_i3c/reg_i3c.h）              */
+/* Register offsets */
 /* ------------------------------------------------------------------ */
 #define I3C_CFGR		0x00
 #define I3C_SCONFIG		0x04
@@ -51,8 +47,8 @@
 #define I3C_SCONFIG2		0x16c
 
 /* CFGR
- * 注意：位名以厂商手册 M_CFG 为准。bit1 不是 CE3_ENABLE（那是从 Zephyr 头文件
- * 沿用的误名），而是 crr_10_11 —— Control Role Request 版本选择。
+ * Bit names follow the vendor M_CFG register description.  Bit 1 is
+ * crr_10_11 (Control Role Request version selection), not CE3_ENABLE.
  */
 #define CFGR_MASTER_EN		BIT(0)
 #define CFGR_CRR_10_11		BIT(1)
@@ -73,11 +69,11 @@
 #define SCONFIG_SLVENA		BIT(0)
 
 /*
- * M_SLAVE_EN (0x16C) —— 驱动里沿用 SCONFIG2 这个旧名，位语义以手册为准：
- *   [4]   s_pattern_delay = "reserved, tie 0"  ← 必须保持 0
- *   [3:2] sda_scl_async   = "reserved, tie 0"
- *   [1]   cf_master_accr    acccr cmd enable
- *   [0]   slave_en          slave clock enable（主控模式下不需要）
+ * M_SLAVE_EN (0x16C):
+ *   [4]   s_pattern_delay: reserved, must stay 0
+ *   [3:2] sda_scl_async:   reserved, must stay 0
+ *   [1]   cf_master_accr:  ACCCR command enable
+ *   [0]   slave_en:        slave clock enable (not used in master mode)
  */
 #define SCONFIG2_SLAVE_EN		BIT(0)
 #define SCONFIG2_CF_MASTER_ACCR		BIT(1)
@@ -90,7 +86,12 @@
 #define TIMINGR0_SCLL_PP(x)	(FIELD_PREP(GENMASK(7, 0), (x)))
 
 /* TIMINGR1 */
-#define TIMINGR1_SDA_HD		BIT(28)
+/*
+ * SDA_HD uses TIMINGR1[31:28] as four independent one-hot bits,
+ * sda_hold3..0, which cannot be combined.  Valid values are 0, 1, 2,
+ * 4 and 8 (bit28..31).
+ */
+#define TIMINGR1_SDA_HD(x)	(FIELD_PREP(GENMASK(31, 28), (x)))
 #define TIMINGR1_FREE(x)	(FIELD_PREP(GENMASK(22, 16), (x)))
 #define TIMINGR1_ASNCR(x)	(FIELD_PREP(GENMASK(9, 8), (x)))
 #define TIMINGR1_AVAL(x)	(FIELD_PREP(GENMASK(7, 0), (x)))
@@ -99,17 +100,17 @@
 #define TIMINGR2_STALL(x)	(FIELD_PREP(GENMASK(15, 8), (x)))
 #define TIMINGR2_STALLA		BIT(3)
 
-/* SCAPABILITIES（注意：这是「从机」能力寄存器，MASTER 位指从机兼做主控的能力） */
+/* SCAPABILITIES: slave capability register (MASTER means controller-capable target) */
 #define SCAP_DMA		BIT(31)
 #define SCAP_INT		BIT(30)
 #define SCAP_FIFORX(x)		FIELD_GET(GENMASK(29, 28), (x))
 #define SCAP_FIFOTX(x)		FIELD_GET(GENMASK(27, 26), (x))
 #define SCAP_MASTER		BIT(9)
 
-/* CFGR 补充位 */
+/* Additional CFGR bits */
 #define CFGR_TSFSET		BIT(30)
 
-/* CR：命令寄存器 */
+/* CR: command register */
 #define CR_DCNT(x)		FIELD_PREP(GENMASK(15, 0), (x))
 #define CR_RNW			BIT(16)
 #define CR_ADD(x)		FIELD_PREP(GENMASK(23, 17), (x))
@@ -127,7 +128,7 @@
 #define SR_ABT			BIT(17)
 #define SR_DIR			BIT(18)
 
-/* EVR：事件寄存器 */
+/* EVR: event register */
 #define EVR_CFEF		BIT(0)
 #define EVR_TXFEF		BIT(1)
 #define EVR_CFNFF		BIT(2)
@@ -144,12 +145,12 @@
 #define EVR_CRF			BIT(17)
 #define EVR_HJF			BIT(19)
 
-/* CEVR：写 1 清对应事件位 */
+/* CEVR: write 1 to clear event bits */
 #define CEVR_CFCF		BIT(9)
 #define CEVR_RXTGTEND		BIT(10)
 #define CEVR_CERRF		BIT(11)
 
-/* SER：控制器错误详情（位定义来自 261110 寄存器手册） */
+/* SER: controller error status */
 #define SER_CODERR		GENMASK(3, 0)
 #define SER_PERR		BIT(4)
 #define SER_DOVR		BIT(6)
@@ -157,18 +158,18 @@
 #define SER_ANACK		BIT(8)
 #define SER_DNACK		BIT(9)
 
-/* CODERR 取值 */
-#define CODERR_CE1		0x1	/* 总线上数据与预期不符 */
-#define CODERR_CE2		0x2	/* 广播地址 0x7E 未被应答（空总线必然如此） */
+/* CODERR values */
+#define CODERR_CE1		0x1	/* bus data differs from expected */
+#define CODERR_CE2		0x2	/* broadcast address 0x7E not acknowledged */
 
-/* M_RMR（0x164）：IBI 接收信息 */
+/* M_RMR (0x164): IBI receive information */
 #define RMR_RADD(x)		FIELD_GET(GENMASK(23, 17), (x))
 #define RMR_IBIRDCNT(x)		FIELD_GET(GENMASK(2, 0), (x))
 
-/* M_RIBIDATA（0x15c）：IBI 载荷，最多 4 字节，byte0 为 MDB */
+/* M_RIBIDATA (0x15c): IBI payload, up to 4 bytes; byte 0 is the MDB */
 #define APB_I3C_IBI_MAX_PAYLOAD	4
 
-/* M_DEVR1..4：设备地址表（主控模式） */
+/* M_DEVR1..4: device address table (master mode) */
 #define DEVRX_DADDR(x)		FIELD_PREP(GENMASK(7, 1), (x))
 #define DEVRX_IBIACK		BIT(16)
 #define DEVRX_CRACK		BIT(17)
@@ -176,115 +177,121 @@
 #define DEVRX_DIS		BIT(31)
 #define APB_I3C_MAX_DEVS	4
 
-/* M_INTR_CLR / M_INTR_RAW 的 IBI 位（与 CEVR 同一寄存器） */
+/* IBI bit shared by M_INTR_CLR and M_INTR_RAW */
 #define INTR_IBI		BIT(15)
 
-/* M_IER：中断使能，位定义与 M_EVR 一一对应 */
+/* M_IER: interrupt enable, bit layout matches M_EVR */
 #define IER_IBIF		BIT(15)
 
-/* M_DEBUG_REG（0x170）：状态机观察窗口 */
-#define M_DEBUG_REG		0x170
-#define DBG_FSM(x)		FIELD_GET(GENMASK(4, 0), (x))
-#define DBG_SCL_OE		BIT(5)
-#define DBG_SDA_OE		BIT(6)
-#define DBG_TXNUM_NEED(x)	FIELD_GET(GENMASK(31, 16), (x))
-
-/* 轮询超时上限（微秒）。CCC 走总线，正常应在几十微秒内完成 */
+/* Polling timeout in microseconds */
 #define APB_I3C_POLL_US		2000
 
-/* 各阶段轮询预算：寄存器就绪类短，整帧类长 */
+/* Per-stage polling budgets: short for register readiness, long for frames */
 #define APB_I3C_CF_WAIT_US	(APB_I3C_POLL_US / 5)
 #define APB_I3C_CCC_BUDGET_US	(APB_I3C_POLL_US * 20)
 #define APB_I3C_DAA_BUDGET_US	(APB_I3C_POLL_US * 50)
 #define APB_I3C_MSG_BUDGET_US	(APB_I3C_POLL_US * 50)
 
-/* I3C 时序下限（ns），来源 Zephyr i3c_linkedsemi.c */
+/* I3C timing minimums (ns) */
 #define SCLL_OD_MIN_I3C_NS	200ull
 #define SCLH_I3C_MIN_NS		32ull
 #define SCLL_PP_MIN_NS		32ull
 
-/* 控制器 FIFO 深度（字节），来源 Zephyr：ControllerTx/RxFifoSize = 16 */
+/* I2C-compatible timing minimums (ns) */
+#define SCLL_OD_MIN_FM_NS	1320ull
+#define SCLL_OD_MIN_FMP_NS	500ull
+#define SCLH_I2C_MIN_FM_NS	600ull
+#define SCLH_I2C_MIN_FMP_NS	260ull
+
+/* Slow open-drain rate required before RSTDAA/ENTDAA */
+#define APB_I3C_SLOW_OD_HZ	100000u
+
+/* Default TIMINGR1[31:28] SDA_HD: bit29 (2x tI3CCLK/2) */
+#define APB_I3C_DEFAULT_SDA_HD	2u
+
+/* Controller TX FIFO depth (bytes) */
 #define APB_I3C_TX_FIFO		16
-#define APB_I3C_RX_FIFO		16
 
 /*
- * 内部计数时钟 = FCLK × 2（上下边沿采样）。
- * FCLK 频率拿不到时用下面的模块参数兜底，便于不重建 DT 也能先跑起来。
+ * Internal counting clock is twice FCLK (both-edge sampling).  The
+ * module parameter below is a fallback when the clock rate is unavailable.
  */
 static unsigned int clock_rate_mhz;
 module_param(clock_rate_mhz, uint, 0444);
 MODULE_PARM_DESC(clock_rate_mhz,
-		 "FCLK rate in MHz if the DT clock is unavailable (0 = use clk framework)");
+		 "fallback core clock rate in MHz if DT and clk framework are unavailable (0 = disabled)");
 
 /*
- * 时序参数：正常由 DT 提供（见 probe 里的 linkedsemi,* 属性），
- * 模块参数只作为缺省/调试兜底，0 表示"未指定"。
- * DT 里 scl-od-hz 给 0 才是"不额外限制"（直接用 I3C 最小低电平）。
+ * Timing parameters come from DT first; module parameters provide
+ * overrides/defaults (0 means unspecified).  A DT value of 0 for
+ * scl-od-hz leaves the open-drain low time unconstrained.
  */
 static unsigned int scl_i3c_hz;
 module_param(scl_i3c_hz, uint, 0444);
 MODULE_PARM_DESC(scl_i3c_hz, "override: I3C SDR SCL rate in Hz (0 = DT/default)");
 
 /*
- * 开漏阶段（地址相位）的目标 SCL 速率。
- *
- * TIMINGR0 里 sclh_i3c 由开漏和推挽共用，不能单独只改开漏；降低开漏
- * 频率的做法是保持 sclh_i3c，拉长 scll_od。代价是开漏相位呈"短高长低"
- * 的不对称波形。
+ * Target SCL rate for open-drain phases.  TIMINGR0 shares sclh_i3c
+ * between open-drain and push-pull, so lowering the open-drain rate is
+ * done by extending scll_od; this results in an asymmetric waveform.
  */
 static unsigned int scl_od_hz;
 module_param(scl_od_hz, uint, 0444);
 MODULE_PARM_DESC(scl_od_hz, "override: open-drain phase SCL rate in Hz (0 = DT/default)");
 
 /*
- * I3C 消息的高电平时长（ns）。开漏和推挽共用 sclh_i3c，所以这一个值
- * 同时决定两个阶段的高电平。实现上还会保证占空比不超过 50%（高 ≤ 低）。
+ * I3C SCL high time in ns.  It is shared by open-drain and push-pull
+ * phases; the driver enforces at least 50% low time (high <= low).
  */
 static unsigned int sclh_ns;
 module_param(sclh_ns, uint, 0444);
 MODULE_PARM_DESC(sclh_ns, "override: I3C SCL high time in ns (0 = DT/default)");
 
 /*
- * M_CFG.noarb：置 1 时不在消息前发 0x7E 仲裁头。手册限定"仅在确定
- * 总线上不会有 IBI / 控制器角色请求时使用"。
+ * TIMINGR1[31:28] sda_hold3..0, reset 0.  The four bits are independent
+ * one-hot selections (cannot be combined): 1->bit28 (1x), 2->bit29 (2x),
+ * 4->bit30 (3x), 8->bit31 (4x), in units of tI3CCLK/2; 0 selects none.
+ * Default is 2 (bit29, 2x); -1 uses the DT/default value.
+ */
+static int sda_hd = -1;
+module_param(sda_hd, int, 0444);
+MODULE_PARM_DESC(sda_hd, "override: TIMINGR1[31:28] sda_hold one-hot value 0/1/2/4/8 (-1 = DT/default 2)");
+
+/*
+ * M_CFG.noarb: skip the 0x7E broadcast header that normally precedes
+ * controller-initiated transfers.  The header is enabled by default;
+ * skipping it is only safe when no IBI or controller-role request can
+ * occur concurrently on the bus (e.g. legacy I2C-only targets).
  */
 static bool noarb;
 module_param(noarb, bool, 0444);
-MODULE_PARM_DESC(noarb, "override: skip the 0x7E arbitrable header (M_CFG.noarb)");
-
-/*
- * 调试逃生口：置 1 时 send_ccc_cmd 直接返回成功，不碰总线。
- * 仅用于 CCC 通路未打通时让 i3c_master_register() 能完成。不可用于真实传输。
- */
-static bool skip_ccc;
-module_param(skip_ccc, bool, 0444);	/* 只允许 insmod 时指定，防运行时误开 */
-MODULE_PARM_DESC(skip_ccc, "debug: pretend CCCs succeed without touching the bus");
+MODULE_PARM_DESC(noarb, "override: skip the 0x7E broadcast header (M_CFG.noarb, default 0 = header enabled)");
 
 struct apb_i3c_master {
-	/* 必须内嵌：i3c 核心只认这个子对象，用 container_of 换回外层 */
+	/* Must be embedded: the I3C core uses this sub-object */
 	struct i3c_master_controller base;
 
 	void __iomem	*regs;
 	struct clk	*clk;
-	u32		clk_hz;		/* 核心时钟频率，probe 阶段解析一次 */
+	u32		clk_hz;		/* core clock rate, resolved at probe */
 	int		irq;
 
-	/* 时序策略（DT 优先，模块参数兜底），见 apb_i3c_parse_timing() */
+	/* timing policy parsed by apb_i3c_parse_timing() */
 	u32		scl_i3c_hz;
+	u32		scl_i2c_hz;
 	u32		scl_od_hz;
 	u32		sclh_ns;
+	int		sda_hd;
 	bool		noarb;
 
 	/*
-	 * 传输串行化锁。
-	 * i3c_bus_normaluse_lock() 只保护总线状态，**不保证普通传输串行**
-	 * （见 drivers/i3c/master.c 中该函数的文档），内核明确要求 master
-	 * 驱动自己加锁。没有这把锁时，两路并发传输会互相 flush FIFO、
-	 * 交错写 CR/TDR，产生不可预测的时序。
+	 * Serialize normal transfers.  i3c_bus_normaluse_lock() protects bus
+	 * state but does not serialize normal transfers, so the master driver
+	 * must provide its own lock to avoid concurrent FIFO/CR/TDR access.
 	 */
 	struct mutex	xfer_lock;
 
-	/* IBI：硬件只有 M_DEVR1..4 四个槽位 */
+	/* Hardware provides four M_DEVR slots for IBI */
 	spinlock_t		ibi_lock;
 	struct i3c_dev_desc	*ibi_devs[APB_I3C_MAX_DEVS];
 };
@@ -296,33 +303,66 @@ to_apb_i3c(struct i3c_master_controller *master)
 }
 
 /* ------------------------------------------------------------------ */
-/* 时序计算：照搬 Zephyr ls_i3c_cntlr_wave_init()（纯 I3C 总线分支）     */
+/* Timing calculation */
 /* ------------------------------------------------------------------ */
 
+/*
+ * Calculate SCLL_OD and SCLH_I2C for I2C-compatible timing.  The
+ * minimum low/high times depend on whether the rate is FM or FM+;
+ * return false if the values cannot be encoded in the 8-bit fields.
+ */
+static bool apb_i3c_calc_i2c_timing(u64 cnt_clk, u32 rate,
+				    u64 *scll_od, u64 *sclh_i2c)
+{
+	bool fmp = rate > 400000;
+	u64 min_od = DIV_ROUND_UP_ULL((fmp ? SCLL_OD_MIN_FMP_NS : SCLL_OD_MIN_FM_NS) *
+				      cnt_clk, 1000000000ull) - 1;
+	u64 min_h = DIV_ROUND_UP_ULL((fmp ? SCLH_I2C_MIN_FMP_NS : SCLH_I2C_MIN_FM_NS) *
+				     cnt_clk, 1000000000ull) - 1;
+	u64 period = DIV_ROUND_UP_ULL(cnt_clk, rate);
+	s64 high;
+
+	if (min_od > 0xff)
+		return false;
+	high = (s64)period - (s64)min_od - 2;
+	if (high < (s64)min_h || high > 0xff)
+		return false;
+
+	*scll_od = min_od;
+	*sclh_i2c = (u64)high;
+	return true;
+}
+
 /**
- * apb_i3c_set_timing - 按计数时钟频率算 TIMINGR0/1/2
- * @priv: 控制器
- * @cnt_clk: 内部计数时钟频率（Hz）= FCLK × 2
+ * apb_i3c_set_timing - program TIMINGR0/1/2 for the counting clock
+ * @priv: controller
+ * @cnt_clk: internal counting clock rate (Hz), FCLK * 2
+ * @od_hz: open-drain phase rate; 0 leaves low time unconstrained
+ * @quiet: suppress normal-path logging (set_speed/recovery path)
+ * @slow_od: temporarily extend open-drain low time before RSTDAA/ENTDAA
  *
- * 纯 I3C 总线（无 I2C 兼容设备）分支。I2C 混合场景的 SCLL_OD/SCLH_I2C
- * 计算尚未移植。
+ * When i2c-scl-hz is configured, SCLL_OD/SCLH_I2C are calculated for
+ * I2C-compatible timing.  I3C open-drain shares SCLL_OD with legacy I2C
+ * and SCLH_I3C with push-pull.  If the requested I2C rate cannot be
+ * encoded, fall back to 1 MHz (FM+).
  */
 static int apb_i3c_set_timing(struct apb_i3c_master *priv, u64 cnt_clk,
-			      u32 od_hz, bool quiet)
+			      u32 od_hz, bool quiet, bool slow_od)
 {
 	struct device *dev = priv->base.dev.parent;
 	u64 scll_od, sclh_i2c, sclh_i3c, scll_pp;
 	u64 min_h, min_od, min_pp;
 	u32 tim0, tim1, tim2;
+	u32 i2c_hz = priv->scl_i2c_hz;
 
-	/* I3C 规定的最小值，换算成"时钟数 - 1" */
+	/* Convert I3C minimums to "clock cycles - 1" */
 	min_h  = DIV_ROUND_UP_ULL(SCLH_I3C_MIN_NS * cnt_clk, 1000000000ull) - 1;
 	min_od = DIV_ROUND_UP_ULL(SCLL_OD_MIN_I3C_NS * cnt_clk, 1000000000ull) - 1;
 	min_pp = DIV_ROUND_UP_ULL(SCLL_PP_MIN_NS * cnt_clk, 1000000000ull) - 1;
 
 	/*
-	 * 高电平：开漏和推挽共用 sclh_i3c，按 sclh_ns 配置（默认 200ns），
-	 * 不低于 I3C 最小值。legacy I2C 沿用同一时长。
+	 * SCLH_I3C is shared by open-drain and push-pull; program it from
+	 * sclh_ns and keep it above the I3C minimum.
 	 */
 	if (priv->sclh_ns)
 		sclh_i3c = DIV_ROUND_UP_ULL((u64)priv->sclh_ns * cnt_clk, 1000000000ull) - 1;
@@ -330,27 +370,74 @@ static int apb_i3c_set_timing(struct apb_i3c_master *priv, u64 cnt_clk,
 		sclh_i3c = min_h;
 	if (sclh_i3c < min_h)
 		sclh_i3c = min_h;
-	sclh_i2c = sclh_i3c;
 
-	/* ---- 开漏阶段低电平 ---- */
-	scll_od = 0;
-	if (od_hz) {
-		u64 period = DIV_ROUND_UP_ULL(cnt_clk, od_hz);
+	if (i2c_hz) {
+		u64 i2c_od, i2c_high;
+
+		if (!apb_i3c_calc_i2c_timing(cnt_clk, i2c_hz, &i2c_od, &i2c_high)) {
+			u32 fallback = 1000000u;
+
+			if (i2c_hz != fallback &&
+			    apb_i3c_calc_i2c_timing(cnt_clk, fallback, &i2c_od, &i2c_high)) {
+				if (!quiet)
+					dev_warn(dev,
+						 "I2C SCL %uHz not encodable at %lluHz counter clock, use %uHz\n",
+						 i2c_hz, cnt_clk, fallback);
+				else
+					dev_dbg(dev,
+						"I2C SCL %uHz not encodable at %lluHz counter clock, use %uHz\n",
+						i2c_hz, cnt_clk, fallback);
+				i2c_hz = fallback;
+			} else {
+				dev_err(dev,
+					"I2C SCL %uHz not encodable at %lluHz counter clock\n",
+					i2c_hz, cnt_clk);
+				return -EINVAL;
+			}
+		}
+
+		scll_od = i2c_od;
+		sclh_i2c = i2c_high;
 
 		/*
-		 * 占空比 ≤ 50%：高 ≤ 低。高电平占 (sclh_i3c+1) 拍，
-		 * 所以周期至少要 2×(sclh_i3c+1) 拍，否则把周期撑大。
+		 * The core requires slow open-drain phases before RSTDAA; extend
+		 * SCLL_OD temporarily.  No legacy I2C transfer is active yet, and
+		 * set_speed(NORMAL) restores the I2C timing afterwards.
 		 */
-		if (period < 2 * (sclh_i3c + 1))
-			period = 2 * (sclh_i3c + 1);
-		scll_od = period - sclh_i3c - 2;
-	}
-	if (scll_od < min_od)
-		scll_od = min_od;
-	if (scll_od < sclh_i3c)
-		scll_od = sclh_i3c;
+		if (slow_od) {
+			u64 period = DIV_ROUND_UP_ULL(cnt_clk,
+						      od_hz ? od_hz : APB_I3C_SLOW_OD_HZ);
+			u64 slow_scll;
 
-	/* ---- 推挽阶段低电平 ---- */
+			if (period < 2 * (sclh_i3c + 1))
+				period = 2 * (sclh_i3c + 1);
+			slow_scll = period - sclh_i3c - 2;
+			if (slow_scll > scll_od)
+				scll_od = slow_scll;
+		}
+	} else {
+		/* Pure I3C bus: open-drain and push-pull share the same high time */
+		sclh_i2c = sclh_i3c;
+		scll_od = 0;
+		if (od_hz) {
+			u64 period = DIV_ROUND_UP_ULL(cnt_clk, od_hz);
+
+			/*
+			 * Duty cycle <= 50% (high <= low): the high phase occupies
+			 * (sclh_i3c + 1) cycles, so the period must be at least
+			 * 2 * (sclh_i3c + 1) cycles; expand it if needed.
+			 */
+			if (period < 2 * (sclh_i3c + 1))
+				period = 2 * (sclh_i3c + 1);
+			scll_od = period - sclh_i3c - 2;
+		}
+		if (scll_od < min_od)
+			scll_od = min_od;
+		if (scll_od < sclh_i3c)
+			scll_od = sclh_i3c;
+	}
+
+	/* Push-pull phase low time */
 	if (!priv->scl_i3c_hz || (u64)priv->scl_i3c_hz > cnt_clk)
 		return -EINVAL;
 	{
@@ -366,9 +453,10 @@ static int apb_i3c_set_timing(struct apb_i3c_master *priv, u64 cnt_clk,
 		scll_pp = sclh_i3c;
 
 	/*
-	 * 四个时段字段都是 8 位，超限会被 FIELD_PREP 静默截断。
-	 * 高电平超限属配置错误；低电平超限说明请求的速率超出可编码范围，
-	 * 取最大值（最慢可表示速率）并告警——set_speed(SLOW) 就会走到这里。
+	 * All four fields are 8 bits and FIELD_PREP silently truncates
+	 * overflows.  A high-time overflow is a configuration error; a
+	 * low-time overflow means the requested rate is not representable,
+	 * so clamp to the maximum value (slowest rate) and warn.
 	 */
 	if (sclh_i2c > 0xff || sclh_i3c > 0xff) {
 		dev_err(dev,
@@ -395,23 +483,30 @@ static int apb_i3c_set_timing(struct apb_i3c_master *priv, u64 cnt_clk,
 	       TIMINGR0_SCLH_I3C(sclh_i3c) | TIMINGR0_SCLL_PP(scll_pp);
 
 	/*
-	 * FREE 在 Zephyr 侧直接写 0x7f（而不是按公式算），保持一致。
-	 * SDA_HD 以 100MHz 计数时钟为界：>=100MHz 取 1，否则 0。
-	 * AVAL = ceil(1us 内的计数时钟数) - 1。
+	 * FREE is programmed as 0x7f following the hardware programming guide.
+	 * SDA_HD defaults to 2 (bit29, 2x tI3CCLK/2); valid values are 0/1/2/4/8.
+	 * AVAL = ceil(1us * cnt_clk / 1e9) - 1.
 	 */
 	{
-		/* AVAL 也是 8 位：1us 对应的计数时钟数，超 256 就没法编码 */
 		u64 aval = DIV_ROUND_UP_ULL(1000ull * cnt_clk, 1000000000ull) - 1;
+		u32 hd;
 
 		if (aval > 0xff) {
 			dev_err(dev, "AVAL overflow: %llu (max 255) at %lluHz\n",
 				aval, cnt_clk);
 			return -EINVAL;
 		}
-		tim1 = TIMINGR1_FREE(0x7f) | TIMINGR1_ASNCR(0) | TIMINGR1_AVAL(aval);
+		if (priv->sda_hd < 0)
+			hd = APB_I3C_DEFAULT_SDA_HD;
+		else
+			hd = priv->sda_hd;
+		if (hd != 0 && hd != 1 && hd != 2 && hd != 4 && hd != 8) {
+			dev_err(dev, "invalid sda_hd %u (valid: 0/1/2/4/8)\n", hd);
+			return -EINVAL;
+		}
+		tim1 = TIMINGR1_SDA_HD(hd) | TIMINGR1_FREE(0x7f) |
+		       TIMINGR1_ASNCR(0) | TIMINGR1_AVAL(aval);
 	}
-	if (cnt_clk >= 100000000ull)
-		tim1 |= TIMINGR1_SDA_HD;
 
 	tim2 = TIMINGR2_STALL(2) | TIMINGR2_STALLA;
 
@@ -423,11 +518,20 @@ static int apb_i3c_set_timing(struct apb_i3c_master *priv, u64 cnt_clk,
 		"timing: cnt_clk=%llu TIMINGR0=0x%08x TIMINGR1=0x%08x TIMINGR2=0x%08x\n",
 		cnt_clk, tim0, tim1, tim2);
 
-	if (!quiet)
-		dev_info(dev, "timing: OD=%lluHz PP=%lluHz TIMINGR0=0x%08x\n",
-			 div_u64(cnt_clk, (u32)(scll_od + sclh_i3c + 2)),
-			 div_u64(cnt_clk, (u32)(scll_pp + sclh_i3c + 2)),
-			 tim0);
+	if (!quiet) {
+		if (i2c_hz)
+			dev_info(dev,
+				 "timing: I2C=%lluHz OD=%lluHz PP=%lluHz TIMINGR0=0x%08x TIMINGR1=0x%08x\n",
+				 div_u64(cnt_clk, (u32)(scll_od + sclh_i2c + 2)),
+				 div_u64(cnt_clk, (u32)(scll_od + sclh_i3c + 2)),
+				 div_u64(cnt_clk, (u32)(scll_pp + sclh_i3c + 2)),
+				 tim0, tim1);
+		else
+			dev_info(dev, "timing: OD=%lluHz PP=%lluHz TIMINGR0=0x%08x TIMINGR1=0x%08x\n",
+				 div_u64(cnt_clk, (u32)(scll_od + sclh_i3c + 2)),
+				 div_u64(cnt_clk, (u32)(scll_pp + sclh_i3c + 2)),
+				 tim0, tim1);
+	}
 
 	return 0;
 }
@@ -438,14 +542,15 @@ static int apb_i3c_set_timing(struct apb_i3c_master *priv, u64 cnt_clk,
 
 #define APB_I3C_DEFAULT_SCL_I3C_HZ	12500000u
 #define APB_I3C_DEFAULT_SCL_OD_HZ	400000u
-#define APB_I3C_DEFAULT_SCLH_NS		200u
-#define APB_I3C_SLOW_OD_HZ		100000u
+#define APB_I3C_DEFAULT_SCLH_NS		40u
 
-/**
- * apb_i3c_parse_timing - 解析时序参数：DT 优先，模块参数非 0 时覆盖
+/*
+ * apb_i3c_parse_timing - parse timing parameters from DT and parameters
  *
- * DT 属性：linkedsemi,scl-i3c-hz / scl-od-hz / sclh-ns / noarb。
- * scl-od-hz 在 DT 里给 0 表示"不额外限制开漏低电平"。
+ * DT properties: i3c-scl-hz, i2c-scl-hz, linkedsemi,scl-i3c-hz,
+ * linkedsemi,scl-od-hz, linkedsemi,sclh-ns, linkedsemi,sda-hd,
+ * linkedsemi,noarb.  A DT scl-od-hz value of 0 leaves the open-drain low
+ * time unconstrained.
  */
 static void apb_i3c_parse_timing(struct apb_i3c_master *priv, struct device *dev)
 {
@@ -459,6 +564,10 @@ static void apb_i3c_parse_timing(struct apb_i3c_master *priv, struct device *dev
 	if (scl_i3c_hz)
 		priv->scl_i3c_hz = scl_i3c_hz;
 
+	priv->scl_i2c_hz = 0;
+	if (!device_property_read_u32(dev, "i2c-scl-hz", &v))
+		priv->scl_i2c_hz = v;
+
 	priv->scl_od_hz = APB_I3C_DEFAULT_SCL_OD_HZ;
 	if (!device_property_read_u32(dev, "linkedsemi,scl-od-hz", &v))
 		priv->scl_od_hz = v;
@@ -471,16 +580,23 @@ static void apb_i3c_parse_timing(struct apb_i3c_master *priv, struct device *dev
 	if (sclh_ns)
 		priv->sclh_ns = sclh_ns;
 
+	priv->sda_hd = APB_I3C_DEFAULT_SDA_HD;
+	if (!device_property_read_u32(dev, "linkedsemi,sda-hd", &v))
+		priv->sda_hd = v;
+	if (sda_hd >= 0)
+		priv->sda_hd = sda_hd;
+
 	priv->noarb = device_property_read_bool(dev, "linkedsemi,noarb") || noarb;
 
-	dev_dbg(dev, "timing cfg: scl_i3c=%uHz scl_od=%uHz sclh=%uns noarb=%d\n",
-		priv->scl_i3c_hz, priv->scl_od_hz, priv->sclh_ns, priv->noarb);
+	dev_dbg(dev, "timing cfg: scl_i3c=%uHz scl_i2c=%uHz scl_od=%uHz sclh=%uns sda_hd=%d noarb=%d\n",
+		priv->scl_i3c_hz, priv->scl_i2c_hz, priv->scl_od_hz,
+		priv->sclh_ns, priv->sda_hd, priv->noarb);
 }
 
 /*
- * 控制器基础配置：CFGR 的 FIFO/模式位 + 关闭从机功能。
- * 不含 MASTER_EN，调用方决定何时使能主控。
- * 软复位（翻转 MASTER_EN）后也用它恢复配置。
+ * Basic controller configuration: CFGR FIFO/mode bits and disable slave
+ * mode.  MASTER_EN is handled by the caller.  Also used to restore
+ * configuration after a soft reset toggling MASTER_EN.
  */
 static void apb_i3c_hw_config(struct apb_i3c_master *priv)
 {
@@ -488,7 +604,7 @@ static void apb_i3c_hw_config(struct apb_i3c_master *priv)
 
 	val = readl(priv->regs + I3C_CFGR);
 	val |= CFGR_TXTHRES | CFGR_EXITPTRN | CFGR_RSTPTRN;
-	val &= ~(CFGR_SMODE | CFGR_CRR_10_11);	/* 普通模式 + CRR 1.0 */
+	val &= ~(CFGR_SMODE | CFGR_CRR_10_11);	/* normal mode + CRR 1.0 */
 	if (priv->noarb)
 		val |= CFGR_NOARBH;
 	else
@@ -496,8 +612,8 @@ static void apb_i3c_hw_config(struct apb_i3c_master *priv)
 	writel(val, priv->regs + I3C_CFGR);
 
 	/*
-	 * M_SLAVE_EN(0x16C)：主控模式下不启用从机功能。
-	 * 手册明确 s_pattern_delay(bit4) 为 "reserved, tie 0"，绝不能置 1。
+	 * M_SLAVE_EN (0x16C): disable slave mode.  s_pattern_delay (bit 4)
+	 * is reserved and must be kept 0.
 	 */
 	val = readl(priv->regs + I3C_SCONFIG2);
 	val &= ~(SCONFIG2_SLAVE_EN | SCONFIG2_S_PATTERN_DELAY);
@@ -517,12 +633,12 @@ static int apb_i3c_bus_init(struct i3c_master_controller *master)
 	u32 val;
 	int ret;
 
-	/* 内部计数时钟 = 核心时钟 × 2（上下边沿采样）；频率已在 probe 解析 */
+	/* Internal counting clock is core clock * 2 (both-edge sampling) */
 	cnt_clk = (u64)priv->clk_hz * 2;
 
 	apb_i3c_parse_timing(priv, dev);
 
-	/* 先读能力寄存器，确认 0x42000000 真的有 IP 应答 */
+	/* Read capability register to verify the IP responds */
 	val = readl(priv->regs + I3C_SCAPABILITIES);
 	if (val == 0 || val == 0xffffffff) {
 		dev_err(dev, "invalid SCAPABILITIES=0x%08x, no IP at this address\n",
@@ -535,14 +651,14 @@ static int apb_i3c_bus_init(struct i3c_master_controller *master)
 
 	apb_i3c_hw_config(priv);
 
-	ret = apb_i3c_set_timing(priv, cnt_clk, priv->scl_od_hz, false);
+	ret = apb_i3c_set_timing(priv, cnt_clk, priv->scl_od_hz, false, false);
 	if (ret)
 		return ret;
 
 	/*
-	 * 给 master 自己取一个动态地址。
-	 * 不能直接填 0：i3c_master_set_info() 会先用 i3c_bus_dev_addr_is_avail()
-	 * 校验 dyn_addr，非法地址直接返回 -EINVAL。
+	 * Allocate a dynamic address for the master itself.  It cannot be 0
+	 * because i3c_master_set_info() validates dyn_addr through
+	 * i3c_bus_dev_addr_is_avail().
 	 */
 	ret = i3c_master_get_free_addr(master, 0);
 	if (ret < 0)
@@ -551,25 +667,24 @@ static int apb_i3c_bus_init(struct i3c_master_controller *master)
 	info.dyn_addr = ret;
 
 	/*
-	 * 本控制器不提供设备角色寄存器：master 既无 HDR、也不参与 IBI/热加入，
-	 * 故 bcr/dcr/pid 填 0（bcr 若置 I3C_BCR_HDR_CAP 必须同时填 hdr_cap）。
+	 * This controller has no device-role registers and does not support
+	 * HDR, IBI or hot-join as a target, so bcr/dcr/pid are 0.
 	 */
 	info.bcr = 0;
 	info.dcr = 0;
 	info.pid = 0;
 
 	/*
-	 * 关键一步：不调它，核心在 bus_init 返回后会检查 master->this，
-	 * 为空就直接报 "master_set_info() was not called in ->bus_init()"
-	 * 并返回 -EINVAL。
+	 * i3c_master_set_info() must be called here; the core checks
+	 * master->this after bus_init and rejects the controller otherwise.
 	 */
 	ret = i3c_master_set_info(master, &info);
 	if (ret)
 		return ret;
 
 	/*
-	 * 最后才使能主控：bus_init 失败时核心不会调用 bus_cleanup，
-	 * 提前使能会把 MASTER_EN=1 的控制器留在总线上。
+	 * Enable the controller last so a failed bus_init does not leave
+	 * MASTER_EN set on the bus.
 	 */
 	val = readl(priv->regs + I3C_CFGR);
 	writel(val | CFGR_MASTER_EN, priv->regs + I3C_CFGR);
@@ -584,18 +699,18 @@ static void apb_i3c_bus_cleanup(struct i3c_master_controller *master)
 {
 	struct apb_i3c_master *priv = to_apb_i3c(master);
 
-	/* 关主控，避免卸模块后总线仍被本控制器驱动 */
+	/* Disable the controller so the bus is released on module unload */
 	writel(readl(priv->regs + I3C_CFGR) & ~CFGR_MASTER_EN,
 	       priv->regs + I3C_CFGR);
 
 	dev_info(master->dev.parent, "bus_cleanup, master_en=0\n");
 }
 
-/**
- * apb_i3c_set_speed - 核心在广播首个地址前把总线切到慢速开漏
+/*
+ * apb_i3c_set_speed - switch open-drain speed before the first address
  *
- * 只影响开漏阶段（scll_od），推挽参数不变。慢速用于让 I2C 模式设备
- * 关掉尖峰滤波器，是 RSTDAA/ENTDAA 之前的规范动作。
+ * Only the open-drain low time (SCLL_OD) changes; push-pull parameters
+ * stay unchanged.  Slow open-drain is required before RSTDAA/ENTDAA.
  */
 static int apb_i3c_set_speed(struct i3c_master_controller *master,
 			     enum i3c_open_drain_speed speed)
@@ -605,15 +720,11 @@ static int apb_i3c_set_speed(struct i3c_master_controller *master,
 	u32 od_hz = slow ? APB_I3C_SLOW_OD_HZ : priv->scl_od_hz;
 	int ret;
 
-	ret = apb_i3c_set_timing(priv, (u64)priv->clk_hz * 2, od_hz, true);
+	ret = apb_i3c_set_timing(priv, (u64)priv->clk_hz * 2, od_hz, true, slow);
 	if (ret)
 		return ret;
 
-	/*
-	 * 只在总线初始化阶段调用，打印不影响任何帧的时序。
-	 * 现场无示波器时，用这行 + TIMINGR0 反算确认慢速开漏已生效
-	 * （请求速率超出 8 位字段时会被钳到可表示的最慢值）。
-	 */
+	/* Log the programmed open-drain timing. */
 	dev_info(master->dev.parent,
 		 "set_speed %s: OD target %uHz TIMINGR0=0x%08x\n",
 		 slow ? "slow" : "normal", od_hz,
@@ -622,12 +733,14 @@ static int apb_i3c_set_speed(struct i3c_master_controller *master,
 	return 0;
 }
 
-/* 定义在传输原语之后（需要用到 wait/read 辅助函数） */
+/* Defined after the transfer primitives, which use wait/read helpers */
 static int apb_i3c_do_daa(struct i3c_master_controller *master);
 
 /* ------------------------------------------------------------------ */
-/* 传输原语（轮询实现）                                                */
-/* ops 回调在 I3C 总线维护锁下调用 → 不能睡眠，只能用 udelay 轮询       */
+/* Transfer primitives (polling implementation) */
+/* Ops callbacks run under the I3C bus lock; transfers are completed
+ * synchronously using bounded polling.
+ */
 /* ------------------------------------------------------------------ */
 
 static int apb_i3c_wait_evr(struct apb_i3c_master *priv, u32 mask, u32 want,
@@ -643,12 +756,12 @@ static int apb_i3c_wait_evr(struct apb_i3c_master *priv, u32 mask, u32 want,
 	return -ETIMEDOUT;
 }
 
-/**
- * apb_i3c_wait_cf_empty - 等控制字 FIFO 可写
+/*
+ * apb_i3c_wait_cf_empty - wait until the control FIFO is empty
  *
- * 用 CFEF（空）而不是 CFNFF（未满）作判据：本 IP 上标称 "Not Full" 的位
- * 与命名不符，CFEF 才是可靠信号。需要写 CR 的时点 FIFO 必定为空，
- * 因此这个更强的条件总是成立。
+ * CFEF (empty) is used rather than CFNFF (not full) because the
+ * hardware CFNFF indication is unreliable; the FIFO is empty whenever
+ * CR can be written.
  */
 static int apb_i3c_wait_cf_empty(struct apb_i3c_master *priv,
 				 unsigned int timeout_us)
@@ -657,18 +770,18 @@ static int apb_i3c_wait_cf_empty(struct apb_i3c_master *priv,
 }
 
 /**
- * apb_i3c_prefill_tx - 预填 TX-FIFO，最多到 FIFO 满
- * @priv: 控制器
- * @data: 数据
- * @len:  数据长度
- * @max:  本次最多预填多少字节（通常为 FIFO 深度）
+ * apb_i3c_prefill_tx - prefill the TX FIFO up to its capacity
+ * @priv: controller
+ * @data: data buffer
+ * @len: total data length
+ * @max: maximum bytes to prefill (normally FIFO depth)
  *
- * 用 TXFF（FIFO 满）判空余，**不能**用 TXFNFF：手册里 TXFNFF 是
- * "现在该写一个数据了"的握手位，空闲/帧未开始时为 0，不代表有空间。
- * 链式传输时上一消息的数据可能还在 FIFO 里，无脑按深度写会溢出
- * （SER.DOVR）。
+ * TXFF (FIFO full) is used as the space check; TXFNFF is a request
+ * handshake that is 0 while idle and cannot indicate available space.
+ * Chained transfers may still contain data from the previous message,
+ * so writing blindly up to FIFO depth would overflow (SER.DOVR).
  *
- * 返回实际写入的字节数。
+ * Returns the number of bytes written.
  */
 static unsigned int apb_i3c_prefill_tx(struct apb_i3c_master *priv,
 				       const u8 *data, unsigned int len,
@@ -685,19 +798,20 @@ static unsigned int apb_i3c_prefill_tx(struct apb_i3c_master *priv,
 }
 
 /**
- * apb_i3c_xfer_reset - 清残留标志并冲空各 FIFO
- * @priv: 控制器
+ * apb_i3c_xfer_reset - clear stale status flags and flush FIFOs
+ * @priv: controller
  *
- * 上一帧的 FCF/ERRF 可能因跨时钟域同步滞后残留到下一帧，被轮询误判成
- * "本帧已完成"。所以每次传输前必须清干净，否则会把 FIFO 在活动帧期间
- * 冲掉。
+ * FCF/ERRF from the previous frame can remain visible due to
+ * cross-clock-domain synchronization and be mistaken for completion of
+ * the next frame, so flush all state before every transfer.
  */
 static void apb_i3c_xfer_reset(struct apb_i3c_master *priv)
 {
 	unsigned int i;
 	u32 evr, cfgr;
+	int ret;
 
-	/* 等总线空闲；超时则软复位主控（关再开 MASTER_EN） */
+	/* Wait for bus idle; soft reset the controller on timeout */
 	for (i = 0; i < APB_I3C_POLL_US; i++) {
 		if (!(readl(priv->regs + I3C_EVR) & EVR_BUSY))
 			break;
@@ -708,12 +822,15 @@ static void apb_i3c_xfer_reset(struct apb_i3c_master *priv)
 		writel(cfgr & ~CFGR_MASTER_EN, priv->regs + I3C_CFGR);
 
 		/*
-		 * 手册未说明 MASTER_EN 的关/开是否会连带复位 CFGR/时序。
-		 * 重编程一遍是幂等的；若硬件确实不复位，也不会有副作用。
+		 * The hardware does not specify whether toggling MASTER_EN resets
+		 * CFGR/timings, so reprogram them; this is idempotent.
 		 */
 		apb_i3c_hw_config(priv);
-		apb_i3c_set_timing(priv, (u64)priv->clk_hz * 2,
-				   priv->scl_od_hz, true);
+		ret = apb_i3c_set_timing(priv, (u64)priv->clk_hz * 2,
+					 priv->scl_od_hz, true, false);
+		if (ret)
+			dev_err(priv->base.dev.parent,
+				"failed to restore timing after reset: %d\n", ret);
 		writel(readl(priv->regs + I3C_CFGR) | CFGR_MASTER_EN,
 		       priv->regs + I3C_CFGR);
 	}
@@ -761,7 +878,7 @@ static void apb_i3c_xfer_reset(struct apb_i3c_master *priv)
 	}
 }
 
-/* PERR 的协议错误码，见手册 M_SER.coderr */
+/* PERR protocol error codes */
 static const char *apb_i3c_ce_str(u32 coderr)
 {
 	switch (coderr) {
@@ -781,14 +898,14 @@ static const char *apb_i3c_ce_str(u32 coderr)
 }
 
 /**
- * apb_i3c_report_error - 把 M_SER/M_SR 翻译成可读的错误描述
- * @priv: 控制器
- * @id:   出错消息里 I3C_CR[23:16] 的地址/CCC 字节
+ * apb_i3c_report_error - translate M_SER/M_SR into readable errors
+ * @priv: controller
+ * @id: address/CCC byte from I3C_CR[23:16]
  *
- * 只在帧已失败后调用。SER 的 COVR/DOVR 一个位同时表示发送侧和接收侧
- * 两种错误，方向按 M_SR.dir 判定：
- *   COVR = C-FIFO underrun（写侧）或 S-FIFO overrun（读侧）
- *   DOVR = TX-FIFO underrun（写侧）或 RX-FIFO overrun（读侧）
+ * Called after a failed frame.  SER COVR/DOVR encode both TX and RX
+ * conditions; direction is selected by M_SR.dir:
+ *   COVR = C-FIFO underrun (write) or S-FIFO overrun (read)
+ *   DOVR = TX-FIFO underrun (write) or RX-FIFO overrun (read)
  */
 static void apb_i3c_report_error(struct apb_i3c_master *priv, u8 id)
 {
@@ -819,26 +936,33 @@ static void apb_i3c_report_error(struct apb_i3c_master *priv, u8 id)
 	if (!n)
 		scnprintf(desc, sizeof(desc), "unknown");
 
-	dev_err(dev,
-		"id=0x%02x bus error SER=0x%08x: %s(SR: mid=%u dir=%s%s xdcnt=%u)\n",
-		id, ser, desc,
-		(u32)FIELD_GET(GENMASK(31, 24), sr), rd ? "read" : "write",
-		(sr & SR_ABT) ? " abt=target-ended-read" : "",
-		(u32)FIELD_GET(GENMASK(15, 0), sr));
+	if ((ser & SER_PERR) && FIELD_GET(SER_CODERR, ser) == CODERR_CE2)
+		dev_dbg(dev,
+			"id=0x%02x bus error SER=0x%08x: %s(SR: mid=%u dir=%s%s xdcnt=%u)\n",
+			id, ser, desc,
+			(u32)FIELD_GET(GENMASK(31, 24), sr), rd ? "read" : "write",
+			(sr & SR_ABT) ? " abt=target-ended-read" : "", (u32)SR_XDCNT(sr));
+	else
+		dev_err(dev,
+			"id=0x%02x bus error SER=0x%08x: %s(SR: mid=%u dir=%s%s xdcnt=%u)\n",
+			id, ser, desc,
+			(u32)FIELD_GET(GENMASK(31, 24), sr), rd ? "read" : "write",
+			(sr & SR_ABT) ? " abt=target-ended-read" : "", (u32)SR_XDCNT(sr));
 }
 
 /**
- * apb_i3c_broadcast_ccc - 发一条广播 CCC
- * @priv: 控制器
- * @id: CCC 命令码
- * @data: 附加数据（可为 NULL）
- * @len: 附加数据长度
+ * apb_i3c_broadcast_ccc - issue a broadcast CCC
+ * @priv: controller
+ * @id: CCC command code
+ * @data: optional additional data
+ * @len: length of additional data
  *
- * 时序来自 Zephyr ls_i3c_do_ccc() 的广播分支：
- *   1. 冲 FIFO + 清标志
- *   2. CFGR.TSFSET 触发硬件进入可收控制字状态
- *   3. 等 EVR.CFNFF（控制 FIFO 非满）再写 CR
- *   4. 边喂数据（等 TXFNFF）边等 FCF/ERRF
+ * Sequence:
+ *   1. flush FIFOs and clear flags
+ *   2. set CFGR.TSFSET to let the hardware accept a control word
+ *   3. wait for EVR.CFEF (control FIFO empty), then prefill TX FIFO and
+ *      write CR
+ *   4. feed remaining data (checking TXFF for space) while polling FCF/ERRF
  */
 static int apb_i3c_broadcast_ccc(struct apb_i3c_master *priv, u8 id,
 				 const u8 *data, u16 len)
@@ -851,27 +975,29 @@ static int apb_i3c_broadcast_ccc(struct apb_i3c_master *priv, u8 id,
 	apb_i3c_xfer_reset(priv);
 
 	/*
-	 * 注意：从写 CR 到喂数据之间**不能有任何慢操作**（尤其 dev_info）。
-	 * 串口打一行约 1ms，而硬件约 100us 就判 TX underrun。
-	 * 因此数据一律预填，且本条路径上的诊断日志全部用 dev_dbg。
+	 * Keep the CR-write to data-feed window free of slow operations
+	 * (especially dev_info) to avoid TX-FIFO underrun.  Prefill data and
+	 * keep diagnostics at dev_dbg.
 	 */
 	dev_dbg(dev, "CCC[0x%02x]: after reset EVR=0x%08x CFGR=0x%08x\n",
 		id, readl(priv->regs + I3C_EVR), readl(priv->regs + I3C_CFGR));
 
 	writel(readl(priv->regs + I3C_CFGR) | CFGR_TSFSET, priv->regs + I3C_CFGR);
 
-	/* 等控制字 FIFO 可写（判据见 apb_i3c_wait_cf_empty） */
+	/* Wait for the control FIFO to become empty */
 	ret = apb_i3c_wait_cf_empty(priv, APB_I3C_CF_WAIT_US);
-	dev_dbg(dev, "CCC[0x%02x]: after TSFSET EVR=0x%08x (wait_cfef=%d)\n",
-		id, readl(priv->regs + I3C_EVR), ret);
+	if (ret) {
+		dev_err(dev, "CCC[0x%02x]: control FIFO not empty after TSFSET\n",
+			id);
+		return ret;
+	}
 
 	/*
-	 * 先把数据推进 TX-FIFO，再写 CR。
-	 * 写 CR 的瞬间帧就开始；那一刻 FIFO 若为空，硬件立即报
-	 * TX-FIFO underrun（SER.dovr）。"先写 CR 再喂数据"的写法即使在
-	 * 400~500 kHz 也来不及，必须预填。
+	 * Prefill the TX FIFO before writing CR.  The frame starts as soon as
+	 * CR is written; an empty TX FIFO immediately raises TX-FIFO underrun
+	 * (SER.dovr).
 	 */
-	/* 先填到 FIFO 满，超出的部分由后面的续喂循环补 */
+	/* Fill up to FIFO full; the remainder is fed by the loop below */
 	i = apb_i3c_prefill_tx(priv, data, len, APB_I3C_TX_FIFO);
 
 	writel(CR_CCC(id) | CR_DCNT(len) | CR_MTYPE(MTYPE_CCC) | CR_MEND,
@@ -885,9 +1011,9 @@ static int apb_i3c_broadcast_ccc(struct apb_i3c_master *priv, u8 id,
 
 		if ((evr & EVR_TXFEF) && i < len) {
 			/*
-			 * 必须用 32 位写：M_WDATA(0x94) 是 32 位寄存器，APB 桥只支持
-			 * 32 位访问。用 writeb 写入会被丢弃，硬件发数据时 TX-FIFO 仍是
-			 * 空的，触发 SER.dovr（TX underrun）。
+			 * M_WDATA (0x94) is a 32-bit register and the APB bridge only
+			 * supports 32-bit accesses; byte writes are dropped and cause
+			 * TX underrun.
 			 */
 			writel(data[i++], priv->regs + I3C_TDR);
 			continue;
@@ -918,8 +1044,8 @@ static int apb_i3c_broadcast_ccc(struct apb_i3c_master *priv, u8 id,
 	return 0;
 }
 
-/**
- * apb_i3c_read_bytes - 从 RX-FIFO 读 n 个字节（轮询，有界）
+/*
+ * apb_i3c_read_bytes - read n bytes from the RX FIFO with bounded polling
  */
 static int apb_i3c_read_bytes(struct apb_i3c_master *priv, u8 *buf, int n)
 {
@@ -938,24 +1064,24 @@ static int apb_i3c_read_bytes(struct apb_i3c_master *priv, u8 *buf, int n)
 	return 0;
 }
 
-/**
- * apb_i3c_do_daa - ENTDAA 动态地址分配
+/*
+ * apb_i3c_do_daa - ENTDAA dynamic address assignment
  *
- * 顺序照上游（cdns）的做法：
- *   1. 只发 ENTDAA 一条广播 CCC(0x07)，期间收集每个设备的 PID/BCR/DCR
- *      并回写分配的动态地址（I3C 规范要求地址左移一位）
- *   2. **帧结束之后**再逐个 i3c_master_add_i3c_dev_locked() —— 那个函数会
- *      发 GETPID/GETBCR/GETDCR，插在 DAA 帧里会破坏协议
+ * Send a single ENTDAA broadcast CCC (0x07), collect each target's
+ * PID/BCR/DCR and write back its assigned dynamic address (shifted left
+ * by one per I3C encoding).  After the frame completes, call
+ * i3c_master_add_i3c_dev_locked() for each target; it issues
+ * GETPID/GETBCR/GETDCR and must not run inside the DAA frame.
  *
- * 空总线（没有设备应答）视为成功、枚举 0 个，不能返回错误，否则
- * i3c_master_register() 会被判失败。
+ * An empty bus (no target response) is treated as success with zero
+ * targets; otherwise i3c_master_register() would fail.
  */
 static int apb_i3c_do_daa(struct i3c_master_controller *master)
 {
 	struct apb_i3c_master *priv = to_apb_i3c(master);
 	struct device *dev = master->dev.parent;
-	u8 addrs[16];			/* DAA 发现的目标（与 DEVR 槽位无关） */
-	u8 info[16][8];			/* 每个设备的 PID+BCR+DCR，帧结束后再打印 */
+	u8 addrs[16];			/* DAA targets (independent of DEVR slots) */
+	u8 info[16][8];			/* PID+BCR+DCR per target, printed after frame end */
 	u8 buf[8];
 	int naddr = 0;
 	unsigned int us, i;
@@ -977,7 +1103,7 @@ static int apb_i3c_do_daa(struct i3c_master_controller *master)
 		return ret;
 	}
 
-	/* ENTDAA = 广播 CCC 0x07，无附加数据 */
+	/* ENTDAA is broadcast CCC 0x07 with no payload */
 	writel(CR_CCC(0x07) | CR_MTYPE(MTYPE_CCC) | CR_MEND,
 	       priv->regs + I3C_CR);
 
@@ -996,7 +1122,7 @@ static int apb_i3c_do_daa(struct i3c_master_controller *master)
 			continue;
 		}
 
-		/* 每个设备返回 8 字节：PID[5:0] + BCR + DCR */
+		/* Each target returns 8 bytes: PID[5:0] + BCR + DCR */
 		if (apb_i3c_read_bytes(priv, buf, 8)) {
 			dev_err(dev, "DAA: RX timeout while reading PID\n");
 			err = -ETIMEDOUT;
@@ -1004,9 +1130,10 @@ static int apb_i3c_do_daa(struct i3c_master_controller *master)
 		}
 
 		/*
-		 * 从上一个地址之后继续找。DAA 帧期间核心还没把地址槽位标记
-		 * 为占用（那发生在帧结束后的 add_i3c_dev_locked() 里），
-		 * 若每次都从 0 开始，多个从机会拿到同一个动态地址。
+		 * Start after the previous assigned address.  During the DAA frame
+		 * the core has not yet marked addresses used (that happens in
+		 * add_i3c_dev_locked() after the frame), so starting from 0 would
+		 * assign the same dynamic address to multiple targets.
 		 */
 		addr = i3c_master_get_free_addr(master, last_addr + 1);
 		if (addr < 0) {
@@ -1017,9 +1144,9 @@ static int apb_i3c_do_daa(struct i3c_master_controller *master)
 		last_addr = addr;
 
 		/*
-		 * 回写分配的动态地址，7 位地址放在 bit7:1。
-		 * bit0 是地址奇偶位；本控制器在 DAA 期间自行生成/忽略该位，
-		 * 写 0 即可。若换成要求软件给奇校验位的 RTL，在此补上。
+		 * Write the assigned dynamic address in bits [7:1].  Bit 0 is the
+		 * address parity bit and is generated/ignored by this controller
+		 * during DAA, so write 0.
 		 */
 		if (apb_i3c_wait_evr(priv, EVR_TXFEF, EVR_TXFEF,
 				     APB_I3C_POLL_US)) {
@@ -1030,8 +1157,8 @@ static int apb_i3c_do_daa(struct i3c_master_controller *master)
 		writel((u32)addr << 1, priv->regs + I3C_TDR);
 
 		/*
-		 * 帧内绝不能打印：串口一行约 1ms，而 I3C 的超时是 100us 级。
-		 * 先把结果存下来，帧结束再统一输出。
+		 * Avoid printing during the frame; store results and emit logs after
+		 * the frame completes.
 		 */
 		memcpy(info[naddr], buf, sizeof(info[naddr]));
 		addrs[naddr++] = addr;
@@ -1042,15 +1169,14 @@ static int apb_i3c_do_daa(struct i3c_master_controller *master)
 
 	mutex_unlock(&priv->xfer_lock);
 
-	/* 帧已结束，错误现象此时才可安全打印 */
-	if (bus_err)
-		apb_i3c_report_error(priv, 0x07);
+	u32 ser = readl(priv->regs + I3C_SER);
+	bool ce2 = (ser & SER_PERR) && FIELD_GET(SER_CODERR, ser) == CODERR_CE2;
 
-	/* 帧中途的致命错误优先返回，不要被后续 add 的返回值覆盖 */
+	/* Fatal errors during the frame take precedence over add failures */
 	if (err)
 		return err;
 
-	/* 帧已结束，此时才允许打印 */
+	/* Frame complete: print results */
 	for (i = 0; i < (unsigned int)naddr; i++)
 		dev_info(dev,
 			 "DAA: pid=0x%02x%02x%02x%02x%02x%02x bcr=0x%02x dcr=0x%02x -> addr=0x%02x\n",
@@ -1058,42 +1184,40 @@ static int apb_i3c_do_daa(struct i3c_master_controller *master)
 			 info[i][4], info[i][5], info[i][6], info[i][7],
 			 addrs[i]);
 
-	if (!naddr) {
-		u32 ser = readl(priv->regs + I3C_SER);
-
-		/*
-		 * 只有 CE2（广播地址 0x7E 仲裁头无应答）才是"总线上没有设备"
-		 * 的正常表现。CE1（数据校验错）、CE4（等不到 STOP）等都是
-		 * 真实故障，不能当成空总线吞掉。
-		 */
-		if ((ser & SER_PERR) && FIELD_GET(SER_CODERR, ser) == CODERR_CE2) {
-			dev_info(dev, "DAA: no device on bus (CE2)\n");
-			return 0;
-		}
-		if (timed_out) {
-			dev_err(dev, "DAA: no response within %uus (EVR=0x%08x)\n",
-				budget, readl(priv->regs + I3C_EVR));
-			return -ETIMEDOUT;
-		}
-		if (bus_err)		/* 上面已打印过 */
-			return -EIO;
-		if (ser) {
-			apb_i3c_report_error(priv, 0x07);
-			return -EIO;
-		}
+	/*
+	 * Only CE2 (broadcast address 0x7E not acknowledged) is the normal
+	 * empty-bus response.  CE1, CE4 and other errors are real faults and
+	 * must not be treated as an empty bus.
+	 */
+	if (!naddr && ce2) {
+		dev_info(dev, "DAA: no device on bus (CE2)\n");
+		return 0;
+	}
+	if (bus_err) {
+		apb_i3c_report_error(priv, 0x07);
+		return -EIO;
+	}
+	if (timed_out) {
+		dev_err(dev, "DAA: no response within %uus (EVR=0x%08x)\n",
+			budget, readl(priv->regs + I3C_EVR));
+		return -ETIMEDOUT;
+	}
+	if (!naddr && ser) {
+		apb_i3c_report_error(priv, 0x07);
+		return -EIO;
 	}
 
 	/*
-	 * 帧已结束，此时才能安全地发 GETPID/GETBCR/GETDCR 建链。
+	 * Frame complete: issue GETPID/GETBCR/GETDCR to create devices.
 	 */
 	for (i = 0; i < (unsigned int)naddr; i++) {
 		ret = i3c_master_add_i3c_dev_locked(master, addrs[i]);
 		if (ret) {
 			/*
-			 * 不中断：该设备可能已被 DT 节点通过 SETDASA
-			 * 提前建链，重复添加会失败，其余设备仍要继续。
+			 * Do not abort: the device may already have been created
+			 * through a DT node and SETDASA, so continue with the rest.
 			 */
-			dev_warn(dev, "DAA: add dev 0x%02x failed: %d (忽略，继续)\n",
+			dev_warn(dev, "DAA: add dev 0x%02x failed: %d (ignored, continuing)\n",
 				 addrs[i], ret);
 		}
 	}
@@ -1102,19 +1226,19 @@ static int apb_i3c_do_daa(struct i3c_master_controller *master)
 }
 
 /**
- * apb_i3c_direct_ccc - 发一条直连 CCC（两条消息）
- * @priv: 控制器
- * @id:   CCC 码（含 bit7=1，表示直连）
- * @addr: 目标动态地址
- * @rnw:  true=读
- * @data: 写时为源数据；读时为接收缓冲
- * @len:  数据长度
+ * apb_i3c_direct_ccc - issue a direct CCC using two messages
+ * @priv: controller
+ * @id: CCC code (bit 7 set for direct CCC)
+ * @addr: target dynamic address
+ * @rnw: true for read
+ * @data: source buffer for write, receive buffer for read
+ * @len: data length
  *
- * 硬件要求拆成两条消息，靠 repeated START 串起来：
- *   ① MTYPE=0110(CCC)，CCC[7]=1，DCNT=0，MEND=0 → 以 Sr 结束
- *   ② MTYPE=0011(direct)，ADD/RNW/DCNT，MEND=1 → 以 P 结束
- * 直连 CCC 的 payload（SETDASA 的新地址、ENEC 的事件位、GETPID 的返回值）
- * 全部属于第二段，在目标地址之后收发；第一段只有 CCC 码本身。
+ * The hardware requires two messages linked by a repeated START:
+ *   1. MTYPE=0110 (CCC), CCC[7]=1, DCNT=0, MEND=0 -> ends with Sr
+ *   2. MTYPE=0011 (direct), ADD/RNW/DCNT, MEND=1 -> ends with P
+ * The direct CCC payload (new address for SETDASA, event bits for ENEC,
+ * GETPID data) belongs to the second message after the target address.
  */
 static int apb_i3c_direct_ccc(struct apb_i3c_master *priv, u8 id, u8 addr,
 			      bool rnw, u8 *data, u16 len)
@@ -1128,7 +1252,7 @@ static int apb_i3c_direct_ccc(struct apb_i3c_master *priv, u8 id, u8 addr,
 	apb_i3c_xfer_reset(priv);
 	writel(readl(priv->regs + I3C_CFGR) | CFGR_TSFSET, priv->regs + I3C_CFGR);
 
-	/* ---- 第一段：CCC 码（直连 CCC 的 payload 不在这一段） ---- */
+	/* First message: CCC code (no payload) */
 	ret = apb_i3c_wait_cf_empty(priv, APB_I3C_CF_WAIT_US);
 	if (ret) {
 		dev_err(dev, "CCC[0x%02x]: seg1 control FIFO timeout (EVR=0x%08x)\n",
@@ -1136,11 +1260,11 @@ static int apb_i3c_direct_ccc(struct apb_i3c_master *priv, u8 id, u8 addr,
 		return ret;
 	}
 
-	/* MEND=0 → 这一条以 repeated START 结束 */
+	/* MEND=0: this message ends with a repeated START */
 	writel(CR_CCC(id | 0x80) | CR_DCNT(0) | CR_MTYPE(MTYPE_CCC),
 	       priv->regs + I3C_CR);
 
-	/* ---- 第二段：目标地址 + 数据 ---- */
+	/* Second message: target address + data */
 	ret = apb_i3c_wait_cf_empty(priv, APB_I3C_CF_WAIT_US);
 	if (ret) {
 		dev_err(dev, "CCC[0x%02x]: seg2 control FIFO timeout (EVR=0x%08x)\n",
@@ -1149,12 +1273,11 @@ static int apb_i3c_direct_ccc(struct apb_i3c_master *priv, u8 id, u8 addr,
 	}
 
 	/*
-	 * 写类直连 CCC 的 payload 在目标地址之后发送。放进第一段会让目标
-	 * 提前按 CCC 数据行动（SETDASA 会在寻址到它之前就切换地址），
-	 * 第二段再寻址旧地址必然 NACK。
-	 *
-	 * 写 CR 的瞬间帧就启动，所以先把数据填进 TX-FIFO，超过深度的部分
-	 * 在帧内续喂。
+	 * The payload of a direct write CCC follows the target address.  Putting it in
+	 * the first message would make the target act before being addressed
+	 * (for example SETDASA changes address before the second message,
+	 * which would then NACK).  Prefill the TX FIFO because the frame starts
+	 * when CR is written; feed any remaining bytes during the frame.
 	 */
 	tx = rnw ? 0 : apb_i3c_prefill_tx(priv, data, len, APB_I3C_TX_FIFO);
 
@@ -1188,7 +1311,7 @@ static int apb_i3c_direct_ccc(struct apb_i3c_master *priv, u8 id, u8 addr,
 		return -ETIMEDOUT;
 	}
 
-	/* 帧末最后几个字节可能晚于 FCF 落地，补收 */
+	/* Collect bytes that land after FCF at the end of the frame */
 	for (us = 0; rnw && rx < len && us < 64; us++) {
 		if (!(readl(priv->regs + I3C_EVR) & EVR_RXFNEF))
 			break;
@@ -1216,37 +1339,27 @@ static int apb_i3c_send_ccc_cmd(struct i3c_master_controller *master,
 
 	dest = &cmd->dests[0];
 
-	if (skip_ccc) {
-		dev_info(master->dev.parent, "CCC[0x%02x] skipped (skip_ccc=1)\n",
-			 cmd->id);
-		return 0;
-	}
-
 	/*
-	 * 传输串行化：普通传输不保证串行（见结构体注释）。
-	 * SER 必须在锁内读：并发传输会改写它。
+	 * Normal transfers are not serialized by the core; read SER under the
+	 * driver lock because concurrent transfers can overwrite it.
 	 */
-	if (dest->addr != I3C_BROADCAST_ADDR) {
-		mutex_lock(&priv->xfer_lock);
+	mutex_lock(&priv->xfer_lock);
+	if (dest->addr != I3C_BROADCAST_ADDR)
 		ret = apb_i3c_direct_ccc(priv, cmd->id, dest->addr, cmd->rnw,
 					 dest->payload.data, dest->payload.len);
-		ser = readl(priv->regs + I3C_SER);
-		mutex_unlock(&priv->xfer_lock);
-	} else {
-		mutex_lock(&priv->xfer_lock);
+	else
 		ret = apb_i3c_broadcast_ccc(priv, cmd->id, dest->payload.data,
 					    dest->payload.len);
-		ser = readl(priv->regs + I3C_SER);
-		mutex_unlock(&priv->xfer_lock);
-	}
+	ser = readl(priv->regs + I3C_SER);
+	mutex_unlock(&priv->xfer_lock);
 
 	if (ret) {
 		/*
-		 * 把硬件错误翻译成 I3C 协议错误码：
-		 *   CE2 = 广播地址(0x7E 仲裁头)未被应答 —— 总线上没有从机时必然发生。
-		 *         I3C 核心在 RSTDAA/DISEC 路径上明确容忍 I3C_ERROR_M2，
-		 *         所以必须翻译，否则空总线会被当成注册失败。
-		 *   ANACK = 目标地址未被应答 → M1。
+		 * Translate controller errors to I3C protocol errors:
+		 *   CE2: broadcast address 0x7E not acknowledged; normal on an empty
+		 *        bus and tolerated by the core during RSTDAA/DISEC as
+		 *        I3C_ERROR_M2.
+		 *   ANACK: target address not acknowledged -> M1.
 		 */
 		if ((ser & SER_PERR) &&
 		    FIELD_GET(SER_CODERR, ser) == CODERR_CE2)
@@ -1257,7 +1370,12 @@ static int apb_i3c_send_ccc_cmd(struct i3c_master_controller *master,
 			cmd->err = I3C_ERROR_UNKNOWN;
 	}
 
-	if (ret)
+	if (ret && cmd->err == I3C_ERROR_M2)
+		dev_dbg(master->dev.parent,
+			"CCC[0x%02x] %s addr=0x%02x rnw=%u len=%u no target (M2, SER=0x%08x)\n",
+			cmd->id, dest->addr == I3C_BROADCAST_ADDR ? "bcast" : "direct",
+			dest->addr, cmd->rnw, dest->payload.len, ser);
+	else if (ret)
 		dev_err(master->dev.parent,
 			"CCC[0x%02x] %s addr=0x%02x rnw=%u len=%u FAILED (err=%d SER=0x%08x)\n",
 			cmd->id, dest->addr == I3C_BROADCAST_ADDR ? "bcast" : "direct",
@@ -1273,8 +1391,8 @@ static int apb_i3c_send_ccc_cmd(struct i3c_master_controller *master,
 }
 
 /*
- * HDR 模式（ENTHDR 0x20-0x2F 及其后的 HDR 退出序列）本控制器未实现；
- * 其它 CCC 都交给 send_ccc_cmd 按广播/直连执行。
+ * HDR mode (ENTHDR 0x20-0x2F and HDR exit sequence) is not supported by
+ * this controller; all other CCCs are handled by send_ccc_cmd.
  */
 static bool apb_i3c_supports_ccc_cmd(struct i3c_master_controller *master,
 				     const struct i3c_ccc_cmd *cmd)
@@ -1285,7 +1403,7 @@ static bool apb_i3c_supports_ccc_cmd(struct i3c_master_controller *master,
 }
 
 /* ------------------------------------------------------------------ */
-/* 多消息传输（priv_xfers / i2c_xfers 共用）                          */
+/* Multi-message transfers (shared by priv_xfers and i2c_xfers) */
 /* ------------------------------------------------------------------ */
 
 struct apb_i3c_msg {
@@ -1294,22 +1412,23 @@ struct apb_i3c_msg {
 	u16		txlen;
 	u8		*rx;
 	u16		rxlen;
-	bool		final;		/* 最后一条：MEND=1，以 STOP 结束 */
+	bool		final;		/* last message: MEND=1, ends with STOP */
 };
 
 /**
- * apb_i3c_stream_tx - 按消息顺序把写数据连续推进 TX-FIFO
- * @priv: 控制器
- * @msg:  消息数组
- * @n:    消息数
- * @idx:  写数据流光标（消息下标，跨调用保持）
- * @off:  写数据流光标（消息内偏移）
+ * apb_i3c_stream_tx - push write data into the TX FIFO across messages
+ * @priv: controller
+ * @msg: message array
+ * @n: number of messages
+ * @idx: write stream cursor (message index, preserved across calls)
+ * @off: write stream cursor (offset within current message)
  *
- * TX-FIFO 是连续字节流：每条消息的 DCNT 决定硬件消费多少字节，所以可以
- * 跨消息提前填。用 TXFF（FIFO 满）判空余；TXFNFF 是"该写数据了"的握手位，
- * 空闲或帧未开始时为 0，不能当电平判据。
+ * TX FIFO is a byte stream; each message's DCNT tells how many bytes the
+ * hardware consumes, so data can be prefilled across messages.  Use TXFF
+ * (FIFO full) to check space; TXFNFF is a request handshake that is 0
+ * while idle and cannot be used as a level indicator.
  *
- * 返回本次写入的字节数。
+ * Returns the number of bytes written.
  */
 static unsigned int apb_i3c_stream_tx(struct apb_i3c_master *priv,
 				      struct apb_i3c_msg *msg, int n,
@@ -1332,16 +1451,17 @@ static unsigned int apb_i3c_stream_tx(struct apb_i3c_master *priv,
 	return written;
 }
 
-/**
- * apb_i3c_run_msgs - 依次下发 N 条消息，消息间用 repeated START 串接
+/*
+ * apb_i3c_run_msgs - issue N messages chained with repeated START
  *
- * 时序要点：
- *   - 第一条控制字在数据预填后下发；
- *   - 后续控制字必须在**当前消息仍在传输时**就挂进 C-FIFO。等当前消息
- *     数据收完再写，硬件在 Sr 处会报 C-FIFO underrun（SER.covr）；
- *   - 写数据按消息顺序连续填 TX-FIFO，最多到 TXFF（满）。
+ * Timing constraints:
+ *   - The first control word is written after prefilling data.
+ *   - Subsequent control words must be queued in the C-FIFO while the
+ *     current message is still in progress, otherwise the hardware raises
+ *     C-FIFO underrun (SER.covr) at the Sr boundary.
+ *   - Write data is fed continuously across messages up to TXFF (full).
  *
- * 最后一条消息 MEND=1，以 STOP 结束，等 FCF 收尾。
+ * The last message has MEND=1, ends with STOP, and is completed on FCF.
  */
 static int apb_i3c_run_msgs(struct apb_i3c_master *priv,
 			    struct apb_i3c_msg *msg, int n)
@@ -1349,9 +1469,9 @@ static int apb_i3c_run_msgs(struct apb_i3c_master *priv,
 	struct device *dev = priv->base.dev.parent;
 	unsigned int rx, us;
 	unsigned int budget = APB_I3C_MSG_BUDGET_US;
-	int ti = 0;			/* 写数据流：当前消息下标 */
-	unsigned int toff = 0;		/* 写数据流：消息内偏移 */
-	int next = 1;			/* 下一个待下发的控制字 */
+	int ti = 0;			/* TX stream: message index */
+	unsigned int toff = 0;		/* TX stream: offset in message */
+	int next = 1;			/* next control word to issue */
 	u32 evr = 0;
 	int i;
 
@@ -1364,7 +1484,7 @@ static int apb_i3c_run_msgs(struct apb_i3c_master *priv,
 		return -ETIMEDOUT;
 	}
 
-	/* 写 CR 的瞬间帧就启动，所以先预填 */
+	/* The frame starts when CR is written, so prefill first */
 	apb_i3c_stream_tx(priv, msg, n, &ti, &toff);
 	writel(msg[0].cr, priv->regs + I3C_CR);
 
@@ -1388,7 +1508,7 @@ static int apb_i3c_run_msgs(struct apb_i3c_master *priv,
 				return -EIO;
 			}
 
-			/* 下一条控制字：C-FIFO 一空就挂，避免 Sr 处 underrun */
+			/* Queue the next control word when the C-FIFO is empty */
 			if (next < n && (evr & EVR_CFEF)) {
 				apb_i3c_stream_tx(priv, msg, n, &ti, &toff);
 				writel(msg[next].cr, priv->regs + I3C_CR);
@@ -1397,14 +1517,14 @@ static int apb_i3c_run_msgs(struct apb_i3c_master *priv,
 			}
 
 			/*
-			 * 持续补写数据（跨消息连续）。stream_tx 内部以 TXFF
-			 * 限流，不必等 FIFO 完全空才补，避免高主频/高 SCL 下
-			 * 的 TX underrun。
+			 * Keep feeding write data across messages.  stream_tx() limits
+			 * by TXFF, so data can be added before the FIFO drains
+			 * completely, avoiding TX underrun at high clock rates.
 			 */
 			did |= apb_i3c_stream_tx(priv, msg, n,
 						 &ti, &toff) > 0;
 
-			/* 收当前消息 */
+			/* Receive current message */
 			if (msg[i].rx && rx < msg[i].rxlen &&
 			    (evr & EVR_RXFNEF)) {
 				msg[i].rx[rx++] = readl(priv->regs + I3C_RDR);
@@ -1422,12 +1542,12 @@ static int apb_i3c_run_msgs(struct apb_i3c_master *priv,
 					if (evr & EVR_FCF)
 						break;
 				} else if (next > i) {
-					/* 下一条已挂好，本消息在 Sr 处结束 */
+					/* Next control word queued: this message ends at Sr */
 					break;
 				}
 			}
 
-			/* 目标提前结束读：FCF 到了但没收满 */
+			/* Target ended read early: FCF asserted before all bytes received */
 			if ((evr & EVR_FCF) && msg[i].final && msg[i].rx &&
 			    rx < msg[i].rxlen) {
 				dev_err(dev, "msg %d: short read %u/%u\n",
@@ -1500,9 +1620,9 @@ static int apb_i3c_priv_xfers(struct i3c_dev_desc *dev,
 
 	mutex_lock(&priv->xfer_lock);
 	ret = apb_i3c_run_msgs(priv, msg, nxfers);
-	ser = readl(priv->regs + I3C_SER);	/* 锁内取值，防并发改写 */
+	ser = readl(priv->regs + I3C_SER);	/* read under lock */
 	mutex_unlock(&priv->xfer_lock);
-	/* 成功不打（每传输一行会拖慢串口）；失败带上 CR 便于核对字段 */
+	/* Do not log success per transfer; failures include CR */
 	if (ret)
 		dev_err(priv->base.dev.parent,
 			"priv_xfers addr=0x%02x n=%d ret=%d SER=0x%08x cr0=0x%08x\n",
@@ -1526,7 +1646,7 @@ static int apb_i3c_i2c_xfers(struct i2c_dev_desc *dev,
 	if (!nmsgs)
 		return 0;
 
-	/* 本控制器只支持 7 位地址与普通 START 语义 */
+	/* This controller only supports 7-bit addresses and normal START semantics */
 	if (dev->addr > 0x7f)
 		return -EOPNOTSUPP;
 	for (i = 0; i < nmsgs; i++) {
@@ -1575,17 +1695,17 @@ static int apb_i3c_i2c_xfers(struct i2c_dev_desc *dev,
 }
 
 /* ------------------------------------------------------------------ */
-/* IBI（从机主动中断）                                                 */
+/* IBI (target-initiated interrupt) */
 /* ------------------------------------------------------------------ */
 
 struct apb_i3c_devdata {
 	struct i3c_generic_ibi_pool	*ibi_pool;
-	int				ibi_slot;	/* M_DEVR 下标 */
-	u32				max_payload_len;/* 客户端申请的载荷上限 */
+	int				ibi_slot;	/* M_DEVR index */
+	u32				max_payload_len;	/* client requested payload limit */
 	bool				enabled;
 };
 
-/* 调用方须持有 priv->ibi_lock */
+/* Caller must hold priv->ibi_lock */
 static bool apb_i3c_any_ibi_enabled(struct apb_i3c_master *priv)
 {
 	int i;
@@ -1611,11 +1731,11 @@ static int apb_i3c_request_ibi(struct i3c_dev_desc *dev,
 	int i;
 
 	/*
-	 * 没有中断线时 IBI 无法被投递：硬件断言 IBIF 后没人清，会一直挂着。
-	 * 明确拒绝，避免设备驱动以为 IBI 可用。
+	 * Without an IRQ line, IBIF cannot be cleared and remains asserted;
+	 * reject IBI explicitly so device drivers do not assume it is usable.
 	 */
 	if (!priv->irq)
-		return -ENOTSUPP;
+		return -EOPNOTSUPP;
 
 	dd = kzalloc(sizeof(*dd), GFP_KERNEL);
 	if (!dd)
@@ -1629,8 +1749,8 @@ static int apb_i3c_request_ibi(struct i3c_dev_desc *dev,
 	dd->max_payload_len = req->max_payload_len;
 
 	/*
-	 * 先挂 master_data 再发布到全局表：IRQ handler 只要从表里找到
-	 * dev，就一定拿得到合法的 dd。
+	 * Attach master_data before publishing to the global table so the IRQ
+	 * handler always sees valid devdata once it finds dev.
 	 */
 	i3c_dev_set_master_data(dev, dd);
 
@@ -1686,11 +1806,11 @@ static int apb_i3c_enable_ibi(struct i3c_dev_desc *dev)
 	if (!dd)
 		return -EINVAL;
 
-	/* 在设备表里登记：地址 + ACK IBI，然后让从机开始发 SIR 事件 */
+	/* Register the device slot: address and IBI ACK, then enable SIR */
 	writel(DEVRX_DADDR(dev->info.dyn_addr) | DEVRX_IBIACK | DEVRX_IBI_EN,
 	       priv->regs + I3C_DEVRX(dd->ibi_slot));
 
-	/* 打开控制器 IBI 中断（M_IER 与 M_EVR 位定义一致） */
+	/* Enable controller IBI interrupt (M_IER matches M_EVR bits) */
 	spin_lock_irqsave(&priv->ibi_lock, flags);
 	ier = readl(priv->regs + I3C_IER);
 	writel(ier | IER_IBIF, priv->regs + I3C_IER);
@@ -1725,7 +1845,7 @@ static int apb_i3c_disable_ibi(struct i3c_dev_desc *dev)
 	if (!dd)
 		return -EINVAL;
 
-	/* 契约：先让从机停发 SIR（DISEC），再关本地硬件 */
+	/* Disable target SIR first (DISEC), then local hardware */
 	ret = i3c_master_disec_locked(master, dev->info.dyn_addr,
 				      I3C_CCC_EVENT_SIR);
 	if (ret)
@@ -1734,15 +1854,14 @@ static int apb_i3c_disable_ibi(struct i3c_dev_desc *dev)
 			 ret);
 
 	/*
-	 * 注意：手册说一旦使能过 ibiack，硬件会把 DEVRx.dis(bit31) 置位
-	 * 锁住表项 —— 这一项在本控制器复位前可能改不回来。这里仍清零。
-	 *
-	 * 本地无论如何都要关掉，且本回调必须返回 0：核心在它返回非 0 时
-	 * 不会把 ibi->enabled 置 false，随后 free_ibi 路径会 WARN。
+	 * Once ibiack has been enabled, hardware sets DEVRx.dis (bit 31) and
+	 * may keep the slot locked until controller reset; clear it here anyway.
+	 * This callback must return 0: the core only clears ibi->enabled on
+	 * success, and the free_ibi path would warn otherwise.
 	 */
 	writel(0, priv->regs + I3C_DEVRX(dd->ibi_slot));
 
-	/* 只有本设备是最后一个使能者时才关全局 IBIF */
+	/* Disable global IBIF only when this was the last enabled IBI */
 	spin_lock_irqsave(&priv->ibi_lock, flags);
 	dd->enabled = false;
 	if (!apb_i3c_any_ibi_enabled(priv)) {
@@ -1779,7 +1898,7 @@ static irqreturn_t apb_i3c_irq(int irq, void *data)
 	if (!(evr & INTR_IBI))
 		return IRQ_NONE;
 
-	/* 先清标志，避免同一次 IBI 反复进入 */
+	/* Clear status first to avoid re-entering on the same IBI */
 	writel(INTR_IBI, priv->regs + I3C_CEVR);
 
 	rmr = readl(priv->regs + I3C_RMR);
@@ -1788,9 +1907,9 @@ static irqreturn_t apb_i3c_irq(int irq, void *data)
 	ibi = readl(priv->regs + I3C_IBIDR);
 
 	/*
-	 * 查表、取 dd、取槽、投递必须在同一临界区内完成：free_ibi() 是在
-	 * 同一把锁下摘表之后才释放 dd/池的，锁外没有任何路径能让这里看到
-	 * 的 dev/dd 失效。
+	 * Lookup, devdata, slot and delivery must happen in one critical section:
+	 * free_ibi() clears the table entry and enabled flag under the same lock,
+	 * and the spinlock orders teardown after any in-flight handler.
 	 */
 	spin_lock_irqsave(&priv->ibi_lock, flags);
 
@@ -1813,15 +1932,15 @@ static irqreturn_t apb_i3c_irq(int irq, void *data)
 		goto out_unlock;
 
 	/*
-	 * 客户端申请的载荷长度可能小于硬件上限；max_payload_len=0 时
-	 * core 不分配 payload 缓冲（slot->data == NULL）。
+	 * Client payload length may be smaller than the hardware limit;
+	 * max_payload_len == 0 means no payload buffer (slot->data == NULL).
 	 */
 	if (cnt > APB_I3C_IBI_MAX_PAYLOAD)
 		cnt = APB_I3C_IBI_MAX_PAYLOAD;
 	if (cnt > dd->max_payload_len)
 		cnt = dd->max_payload_len;
 	if (cnt && slot->data) {
-		/* 小端：RIBIDATA[7:0] 是最早的字节（MDB） */
+		/* Little-endian: RIBIDATA[7:0] is the first byte (MDB) */
 		memcpy(slot->data, &ibi, cnt);
 		slot->len = cnt;
 	} else {
@@ -1851,7 +1970,7 @@ static const struct i3c_master_controller_ops apb_i3c_master_ops = {
 };
 
 /* ------------------------------------------------------------------ */
-/* platform driver                                                    */
+/* platform driver */
 /* ------------------------------------------------------------------ */
 
 static int apb_i3c_probe(struct platform_device *pdev)
@@ -1872,17 +1991,17 @@ static int apb_i3c_probe(struct platform_device *pdev)
 		return dev_err_probe(dev, PTR_ERR(priv->regs),
 				     "failed to map registers\n");
 
-	/* Zynq PL 侧时钟是 FCLK0；拿不到也不阻塞，下面有降级路径 */
+	/* Resolve core clock; non-fatal if unavailable, with fallback below */
 	priv->clk = devm_clk_get_optional_enabled(dev, NULL);
 	if (IS_ERR(priv->clk))
 		return dev_err_probe(dev, PTR_ERR(priv->clk),
 				     "failed to get/enable clock\n");
 
 	/*
-	 * 时钟频率解析优先级：
-	 *   1. DT "clock-frequency"（显式覆盖，便于在硬件未定稿时先跑）
-	 *   2. clk 框架 clk_get_rate()（常规路径）
-	 *   3. 模块参数 clock_rate_mhz（最后兜底，正常不该用到）
+	 * Clock rate resolution order:
+	 *   1. DT "clock-frequency" override
+	 *   2. clk framework clk_get_rate()
+	 *   3. module parameter clock_rate_mhz fallback
 	 */
 	if (!device_property_read_u32(dev, "clock-frequency", &priv->clk_hz)) {
 		if (!priv->clk_hz)
@@ -1894,14 +2013,19 @@ static int apb_i3c_probe(struct platform_device *pdev)
 		priv->clk_hz = (u32)clk_get_rate(priv->clk);
 		dev_info(dev, "clock from clk framework = %u Hz\n", priv->clk_hz);
 	} else if (clock_rate_mhz) {
-		priv->clk_hz = clock_rate_mhz * 1000000;
+		u64 hz = (u64)clock_rate_mhz * 1000000;
+
+		if (hz > UINT_MAX)
+			return dev_err_probe(dev, -EINVAL,
+					     "clock_rate_mhz out of range\n");
+		priv->clk_hz = hz;
 		dev_info(dev, "clock from module param = %u Hz\n", priv->clk_hz);
 	} else {
 		return dev_err_probe(dev, -EINVAL,
 				     "no clock: add 'clocks' or 'clock-frequency' to DT\n");
 	}
 
-	/* IBI 走可选中断：DT 无 interrupts 时降级为无中断，其余功能不受影响 */
+	/* IBI uses an optional interrupt; continue without it if absent */
 	priv->irq = platform_get_irq_optional(pdev, 0);
 	if (priv->irq == -EPROBE_DEFER)
 		return -EPROBE_DEFER;
@@ -1934,14 +2058,15 @@ static void apb_i3c_remove(struct platform_device *pdev)
 	i3c_master_unregister(&priv->base);
 
 	/*
-	 * 其余资源（regs / clk / 内存）都是 devm_ 管理的，无需手工释放。
+	 * Remaining resources (regs, clk, memory) are devm-managed; no manual
+	 * cleanup is required.
 	 */
 }
 
 static const struct of_device_id apb_i3c_of_match[] = {
-	/* LS2010 SoC nodes; declared in ls2010-common.dtsi. */
+	/* LS2010 SoC node */
 	{ .compatible = "linkedsemi,i3c" },
-	/* AC7Z100B prototype node. */
+	/* Older-DTB compatible string */
 	{ .compatible = "linkedsemi,apb-i3c" },
 	{ /* sentinel */ }
 };
@@ -1961,19 +2086,3 @@ MODULE_AUTHOR("sdarling");
 MODULE_DESCRIPTION("Linkedsemi I3C master driver");
 MODULE_LICENSE("GPL");
 MODULE_ALIAS("platform:" DRV_NAME);
-
-/*
- * ===== 设备树节点示例 =====
- *
- * &amba {
- *     apb_i3c: i3c@42000000 {
- *         compatible = "linkedsemi,apb-i3c";
- *         reg = <0x42000000 0x1000>;
- *         clocks = <&clkc 15>;        // FCLK0
- *         interrupts = <0 31 4>;      // SoC i3c_8 = GIC SPI 31 → IRQ 63 → F2P[2]
- *         #address-cells = <3>;
- *         #size-cells = <0>;
- *         status = "okay";
- *     };
- * };
- */

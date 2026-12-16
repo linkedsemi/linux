@@ -51,8 +51,21 @@ properties:
     description: SCL high time in nanoseconds, shared by both phases.
     $ref: /schemas/types.yaml#/definitions/uint32
 
+  linkedsemi,sda-hd:
+    description: |
+      TIMINGR1[31:28] sda_hold3..0 selection. Each bit is an independent
+      SDA hold setting and cannot be combined: 0 = default, 1 = bit28 (1x),
+      2 = bit29 (2x), 4 = bit30 (3x), 8 = bit31 (4x), in units of
+      tI3CCLK/2 in push-pull mode.
+    $ref: /schemas/types.yaml#/definitions/uint32
+    enum: [0, 1, 2, 4, 8]
+
   linkedsemi,noarb:
-    description: Skip the 0x7e arbitrable header before messages.
+    description: |
+      Skip the 0x7e broadcast header normally sent before controller-initiated
+      transfers. Disabled by default so the header is enabled. Enable only when
+      no concurrent target-initiated IBI or controller-role request is possible
+      on the bus (for example, a bus with legacy I2C-only targets).
     type: boolean
 
 required:
