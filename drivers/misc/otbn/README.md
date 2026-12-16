@@ -22,6 +22,6 @@ described in `Documentation/devicetree/bindings/misc/linkedsemi,otbn.yaml`.
 ## Userspace side
 
 The userspace SDK (libotbn, ECC/RSA/ECDSA/ECDH/SM2 examples, OpenSSL 3
-provider) lives in the separate `linkedsemi-userspace` repository (`otbn/` module).
+provider) lives in the separate `linux_userspace` repository (`otbn/` module).
 `otbn/src/otbn_uapi.h` there is a copy of the kernel UAPI for standalone builds; keep
 the two in step when the ABI changes.
