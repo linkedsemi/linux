@@ -40,18 +40,100 @@
 	status = "okay";
 	ipmb@10 { status = "disabled"; };
 	mctp@30 { status = "disabled"; };
+	eeprom@50 {
+		compatible = "atmel,24c32";
+		reg = <0x50>;
+		pagesize = <32>;
+	};
 };
-&i2c1 { status = "okay"; };
-&i2c2 { status = "okay"; };
-&i2c3 { status = "okay"; };
-&i2c4 { status = "okay"; };
-&i2c5 { status = "okay"; };
-&i2c6 { status = "okay"; };
-&i2c7 { status = "disabled"; };
-&i2c8 { status = "okay"; };
-&i2c9 { status = "okay"; };
-&i2c10 { status = "okay"; };
-&i2c11 { status = "okay"; };
+&i2c1 {
+	status = "okay";
+	eeprom@50 {
+		compatible = "atmel,24c32";
+		reg = <0x50>;
+		pagesize = <32>;
+	};
+};
+&i2c2 {
+	status = "okay";
+	eeprom@50 {
+		compatible = "atmel,24c32";
+		reg = <0x50>;
+		pagesize = <32>;
+	};
+};
+&i2c3 {
+	status = "okay";
+	eeprom@50 {
+		compatible = "atmel,24c32";
+		reg = <0x50>;
+		pagesize = <32>;
+	};
+};
+&i2c4 {
+	status = "okay";
+	eeprom@50 {
+		compatible = "atmel,24c32";
+		reg = <0x50>;
+		pagesize = <32>;
+	};
+};
+&i2c5 {
+	status = "okay";
+	eeprom@50 {
+		compatible = "atmel,24c32";
+		reg = <0x50>;
+		pagesize = <32>;
+	};
+};
+&i2c6 {
+	status = "okay";
+	eeprom@50 {
+		compatible = "atmel,24c32";
+		reg = <0x50>;
+		pagesize = <32>;
+	};
+};
+&i2c7 {
+	status = "disabled";
+	eeprom@50 {
+		compatible = "atmel,24c32";
+		reg = <0x50>;
+		pagesize = <32>;
+	};
+};
+&i2c8 {
+	status = "okay";
+	eeprom@50 {
+		compatible = "atmel,24c32";
+		reg = <0x50>;
+		pagesize = <32>;
+	};
+};
+&i2c9 {
+	status = "okay";
+	eeprom@50 {
+		compatible = "atmel,24c32";
+		reg = <0x50>;
+		pagesize = <32>;
+	};
+};
+&i2c10 {
+	status = "okay";
+	eeprom@50 {
+		compatible = "atmel,24c32";
+		reg = <0x50>;
+		pagesize = <32>;
+	};
+};
+&i2c11 {
+	status = "okay";
+	eeprom@50 {
+		compatible = "atmel,24c32";
+		reg = <0x50>;
+		pagesize = <32>;
+	};
+};
 &i2c12 { status = "okay"; };
 &i2c13 { status = "okay"; };
 &i2c14 { status = "okay"; };

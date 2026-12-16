@@ -386,12 +386,6 @@
 			#address-cells = <1>;
 			#size-cells = <0>;
 
-			eeprom@50 {
-				compatible = "atmel,24c32";
-				reg = <0x50>;
-				pagesize = <32>;
-			};
-
 			ipmb@10 {
 				compatible = "ipmb-dev";
 				reg = <0x10>;
@@ -428,12 +422,6 @@
 
 			#address-cells = <1>;
 			#size-cells = <0>;
-
-			eeprom@50 {
-				compatible = "atmel,24c32";
-				reg = <0x50>;
-				pagesize = <32>;
-			};
 		};
 
 		i2c2: i2c@96004000 {
@@ -451,12 +439,6 @@
 
 			#address-cells = <1>;
 			#size-cells = <0>;
-
-			eeprom@50 {
-				compatible = "atmel,24c32";
-				reg = <0x50>;
-				pagesize = <32>;
-			};
 		};
 
 		i2c3: i2c@96005000 {
@@ -474,12 +456,6 @@
 
 			#address-cells = <1>;
 			#size-cells = <0>;
-
-			eeprom@50 {
-				compatible = "atmel,24c32";
-				reg = <0x50>;
-				pagesize = <32>;
-			};
 		};
 
 		i2c4: i2c@96006000 {
@@ -497,12 +473,6 @@
 
 			#address-cells = <1>;
 			#size-cells = <0>;
-
-			eeprom@50 {
-				compatible = "atmel,24c32";
-				reg = <0x50>;
-				pagesize = <32>;
-			};
 		};
 
 		i2c5: i2c@96007000 {
@@ -529,12 +499,6 @@
 			psu3_pmbus_b: pmbus@5a { compatible = "pmbus"; reg = <0x5a>; };
 			/* PSU4 PMBus (MISC CONN: 0xB6 → 7-bit 0x5B, Page B) */
 			psu4_pmbus_b: pmbus@5b { compatible = "pmbus"; reg = <0x5b>; };
-
-			eeprom@50 {
-				compatible = "atmel,24c32";
-				reg = <0x50>;
-				pagesize = <32>;
-			};
 		};
 
 		i2c6: i2c@96008000 {
@@ -552,12 +516,6 @@
 
 			#address-cells = <1>;
 			#size-cells = <0>;
-
-			eeprom@50 {
-				compatible = "atmel,24c32";
-				reg = <0x50>;
-				pagesize = <32>;
-			};
 		};
 
 		i2c7: i2c@96009000 {
@@ -575,12 +533,6 @@
 
 			#address-cells = <1>;
 			#size-cells = <0>;
-
-			eeprom@50 {
-				compatible = "atmel,24c32";
-				reg = <0x50>;
-				pagesize = <32>;
-			};
 		};
 
 		i2c8: i2c@9600a000 {
@@ -598,12 +550,6 @@
 
 			#address-cells = <1>;
 			#size-cells = <0>;
-
-			eeprom@50 {
-				compatible = "atmel,24c32";
-				reg = <0x50>;
-				pagesize = <32>;
-			};
 		};
 
 		i2c9: i2c@9600b000 {
@@ -621,12 +567,6 @@
 
 			#address-cells = <1>;
 			#size-cells = <0>;
-
-			eeprom@50 {
-				compatible = "atmel,24c32";
-				reg = <0x50>;
-				pagesize = <32>;
-			};
 
 			expander@20 {
 				compatible = "nxp,pca9554";
@@ -651,12 +591,6 @@
 
 			#address-cells = <1>;
 			#size-cells = <0>;
-
-			eeprom@50 {
-				compatible = "atmel,24c32";
-				reg = <0x50>;
-				pagesize = <32>;
-			};
 		};
 
 		i2c11: i2c@9600d000 {
@@ -674,12 +608,6 @@
 
 			#address-cells = <1>;
 			#size-cells = <0>;
-
-			eeprom@50 {
-				compatible = "atmel,24c32";
-				reg = <0x50>;
-				pagesize = <32>;
-			};
 		};
 
 		i2c12: i2c@42008000 {
