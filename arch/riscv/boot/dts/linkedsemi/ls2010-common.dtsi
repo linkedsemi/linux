@@ -316,6 +316,15 @@
 			};
 		};
 
+		otbn: crypto@1100000 {
+			compatible = "linkedsemi,otbn";
+			reg = <0x0 0x01100000 0x0 0x10000>;
+			interrupts = <138 4>, <175 4>;
+			interrupt-names = "otbn", "otbn-sysc";
+			linkedsemi,sysc-base = <0x01300000>;
+			status = "disabled";
+		};
+
 		cpu1_sys: syscon@60500000 {
 			compatible = "syscon";
 			reg = <0x0 0x60500000 0x0 0x1000>;

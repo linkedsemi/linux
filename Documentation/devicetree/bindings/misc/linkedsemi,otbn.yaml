@@ -1,0 +1,63 @@
+# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
+%YAML 1.2
+---
+$id: http://devicetree.org/schemas/misc/linkedsemi,otbn.yaml#
+$schema: http://devicetree.org/meta-schemas/core.yaml#
+
+title: Linkedsemi OTBN crypto engine
+
+maintainers:
+  - Linkedsemi Software <support@linkedsemi.com>
+
+description: |
+  The OTBN is a single, exclusive crypto coprocessor.  It executes firmware
+  loaded into IMEM over data in DMEM and reports completion through a status
+  register and an optional interrupt.  The register block, IMEM and DMEM are
+  exposed as one MMIO range.
+
+  Algorithm selection lives in the firmware, so the device is driven from
+  userspace through /dev/otbn rather than through the kernel crypto API.
+
+properties:
+  compatible:
+    const: linkedsemi,otbn
+
+  reg:
+    maxItems: 1
+    description: |
+      Register block at offset 0, IMEM at 0x4000 (0x2000 bytes) and DMEM at
+      0x8000 (0xc00 bytes) inside the mapped range.
+
+  interrupts:
+    minItems: 1
+    maxItems: 2
+
+  interrupt-names:
+    minItems: 1
+    items:
+      - const: otbn
+      - const: otbn-sysc
+
+  linkedsemi,sysc-base:
+    description: |
+      Physical base address of the CPU0_SYS_CFG block that carries the
+      OTBN clock gates and the EDN/OTP entropy handshake.  When absent, the
+      driver does not answer entropy requests and the platform must supply
+      them another way.
+    $ref: /schemas/types.yaml#/definitions/uint32
+
+required:
+  - compatible
+  - reg
+
+additionalProperties: false
+
+examples:
+  - |
+    otbn: crypto@1100000 {
+        compatible = "linkedsemi,otbn";
+        reg = <0x1100000 0x10000>;
+        interrupts = <138 4>, <175 4>;
+        interrupt-names = "otbn", "otbn-sysc";
+        linkedsemi,sysc-base = <0x1300000>;
+    };

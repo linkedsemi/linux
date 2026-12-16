@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: GPL-2.0-only
+
+config LINKEDSEMI_OTBN
+	tristate "Linkedsemi OTBN crypto engine"
+	depends on OF
+	depends on HAS_IOMEM
+	depends on ARCH_LINKEDSEMI || COMPILE_TEST
+	help
+	  Support for the Linkedsemi OTBN crypto coprocessor.  The driver
+	  exposes the engine through /dev/otbn: userspace loads firmware into
+	  IMEM and data into DMEM, then issues commands.  The engine is a
+	  single exclusive resource; the driver serializes access and wipes
+	  DMEM on close.
+
+	  To compile this driver as a module, choose M here: the module
+	  will be called linkedsemi-otbn.
