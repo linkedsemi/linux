@@ -56,8 +56,14 @@
 #define DWCMSHC_LS_CMD_CONFLICT_CHECK	BIT(0)
 #define DWCMSHC_LS_EMMC_CTRL_R		0x52C
 #define DWCMSHC_LS_EMMC_CTL0		0x138
-#define DWCMSHC_LS_EMMC_CTL0_STABLE	(BIT(22) | BIT(23) | BIT(24))
-#define DWCMSHC_LS_EMMC_CTL0_OVERRIDE	(BIT(25) | BIT(26) | BIT(28))
+#define DWCMSHC_LS_EMMC_CTL0_STABLE_MASK	GENMASK(25, 21)
+#define DWCMSHC_LS_EMMC_CTL0_OVERRIDE_MASK	GENMASK(29, 26)
+#define DWCMSHC_LS_EMMC_CTL0_STABLE	(BIT(21) | BIT(22) | BIT(23) | BIT(24) | BIT(25))
+#define DWCMSHC_LS_EMMC_CTL0_OVERRIDE	(BIT(26) | BIT(28))
+#define DWCMSHC_LS_EMMC_CTL0_MASK	(DWCMSHC_LS_EMMC_CTL0_STABLE_MASK | \
+					 DWCMSHC_LS_EMMC_CTL0_OVERRIDE_MASK)
+#define DWCMSHC_LS_EMMC_CTL0_VALUE	(DWCMSHC_LS_EMMC_CTL0_STABLE | \
+					 DWCMSHC_LS_EMMC_CTL0_OVERRIDE)
 
 /*
  * Linkedsemi LS2010 card clock generation.  The SDCLK pin is not driven by
@@ -394,12 +400,27 @@ static void dwcmshc_ls_vendor_init(struct sdhci_host *host,
 		     DWCMSHC_EMMC_RST_N_OE;
 	sdhci_writew(host, emmc_ctrl, DWCMSHC_LS_EMMC_CTRL_R);
 
-	{
-		u32 ctl0 = sdhci_readl(host, DWCMSHC_LS_EMMC_CTL0);
+	if (!priv->pipe) {
+		dev_warn_once(mmc_dev(host->mmc),
+			      "PIPE_SYS unavailable, EMMC_CTL0 soft signals skipped\n");
+	} else {
+		int err;
+		u32 ctl0;
 
-		ctl0 |= DWCMSHC_LS_EMMC_CTL0_STABLE |
-			DWCMSHC_LS_EMMC_CTL0_OVERRIDE;
-		sdhci_writel(host, ctl0, DWCMSHC_LS_EMMC_CTL0);
+		err = regmap_update_bits(priv->pipe, DWCMSHC_LS_EMMC_CTL0,
+					 DWCMSHC_LS_EMMC_CTL0_MASK,
+					 DWCMSHC_LS_EMMC_CTL0_VALUE);
+		if (err) {
+			dev_err(mmc_dev(host->mmc),
+				"failed to set EMMC_CTL0 soft signals: %d\n", err);
+		} else if (regmap_read(priv->pipe, DWCMSHC_LS_EMMC_CTL0, &ctl0)) {
+			dev_err(mmc_dev(host->mmc),
+				"failed to read EMMC_CTL0 soft signals\n");
+		} else if ((ctl0 & DWCMSHC_LS_EMMC_CTL0_MASK) !=
+			   DWCMSHC_LS_EMMC_CTL0_VALUE) {
+			dev_err(mmc_dev(host->mmc),
+				"EMMC_CTL0 soft-signal mismatch: 0x%08x\n", ctl0);
+		}
 	}
 
 	if (!priv->vendor_init_done) {
@@ -446,7 +467,6 @@ struct dwcmshc_ls_gear {
 static const struct dwcmshc_ls_gear dwcmshc_ls_gears[] = {
 	{  25000000u, 0x02000000u, 0x00000000u, 4u, 0u },
 	{  66666667u, 0x04000000u, 0x00020436u, 2u, 3u },
-	{ 200000000u, 0x04000000u, 0x00016c33u, 2u, 1u },
 };
 
 static const struct dwcmshc_ls_gear *dwcmshc_ls_gear(unsigned int hz)
@@ -577,9 +597,13 @@ static int dwcmshc_ls_init(struct device *dev, struct sdhci_host *host,
 		return -ENOMEM;
 
 	dwc_priv->priv = priv;
-	dwc_priv->flags |= FLAG_IO_FIXED_1V8;
-	host->flags &= ~SDHCI_SIGNALING_330;
-	host->flags |= SDHCI_SIGNALING_180;
+	if (device_property_read_bool(dev, "linkedsemi,io-fixed-1v8")) {
+		dwc_priv->flags |= FLAG_IO_FIXED_1V8;
+		host->flags &= ~SDHCI_SIGNALING_330;
+		host->flags |= SDHCI_SIGNALING_180;
+	} else {
+		dwc_priv->flags &= ~FLAG_IO_FIXED_1V8;
+	}
 
 	for (i = 0; i < 6; i++)
 		priv->clks[i].id = clk_names[i];
@@ -873,36 +897,6 @@ static void dwcmshc_set_uhs_signaling(struct sdhci_host *host,
 	if (priv->flags & FLAG_IO_FIXED_1V8)
 		ctrl_2 |= SDHCI_CTRL_VDD_180;
 	sdhci_writew(host, ctrl_2, SDHCI_HOST_CONTROL2);
-}
-
-/*
- * HS200 needs the 1.8 V signaling bit and the fixed sampling clock select
- * that the reference sets with HOST_CTRL2 = 0x100B.  The UHS mode field is
- * filled in by dwcmshc_set_uhs_signaling().
- */
-static void dwcmshc_ls_set_uhs_signaling(struct sdhci_host *host,
-					 unsigned int timing)
-{
-	u16 ctrl_2;
-
-	dwcmshc_set_uhs_signaling(host, timing);
-
-	if (timing == MMC_TIMING_MMC_HS200) {
-		ctrl_2 = sdhci_readw(host, SDHCI_HOST_CONTROL2);
-		ctrl_2 |= SDHCI_CTRL_VDD_180 | BIT(12);
-		sdhci_writew(host, ctrl_2, SDHCI_HOST_CONTROL2);
-	}
-}
-
-/*
- * The delay line taps are fixed by the gear table, so there is no window to
- * search: send the tuning block once and let the controller check that the
- * sampled pattern matches, exactly like the reference does with CMD21.
- */
-static int dwcmshc_ls_platform_execute_tuning(struct sdhci_host *host,
-					      u32 opcode)
-{
-	return mmc_send_tuning(host->mmc, opcode, NULL);
 }
 
 static void th1520_set_uhs_signaling(struct sdhci_host *host,
@@ -1580,12 +1574,11 @@ static const struct sdhci_ops sdhci_dwcmshc_ops = {
 static const struct sdhci_ops sdhci_dwcmshc_ls_ops = {
 	.set_clock		= dwcmshc_ls_set_clock,
 	.set_bus_width		= sdhci_set_bus_width,
-	.set_uhs_signaling	= dwcmshc_ls_set_uhs_signaling,
+	.set_uhs_signaling	= dwcmshc_set_uhs_signaling,
 	.get_max_clock		= dwcmshc_get_max_clock,
 	.reset			= dwcmshc_ls_sdhci_reset,
 	.adma_write_desc	= dwcmshc_adma_write_desc,
 	.irq			= dwcmshc_cqe_irq_handler,
-	.platform_execute_tuning = dwcmshc_ls_platform_execute_tuning,
 };
 
 #ifdef CONFIG_ACPI

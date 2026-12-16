@@ -1015,6 +1015,7 @@
 			 * 0x144/0x148 delay line, 200 MHz CPLL source).
 			 */
 			linkedsemi,pipe-sys = <&pipe_syscon>;
+			linkedsemi,io-fixed-1v8;
 			status = "disabled";
 		};
 
