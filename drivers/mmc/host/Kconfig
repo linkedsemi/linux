@@ -254,7 +254,9 @@ config MMC_SDHCI_OF_DWCMSHC_LS2010
 	tristate "SDHCI OF support for the Linkedsemi LS2010 DWC MSHC"
 	depends on MMC_SDHCI_PLTFM
 	depends on OF && COMMON_CLK
+	depends on ARCH_LINKEDSEMI || COMPILE_TEST
 	select MFD_SYSCON
+	select LINKEDSEMI_SYSC
 	help
 	  SDHCI host driver for the Linkedsemi LS2010 eMMC controller.
 
