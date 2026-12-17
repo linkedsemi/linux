@@ -258,14 +258,12 @@
 			compatible = "linkedsemi,ls2010-gpio";
 			reg = <0x0 0xa0003000 0x0 0x1000>;
 			interrupt-controller;
-			interrupts = <170 4>, <171 4>;
-			interrupt-names = "intr0", "intr1";
+			interrupts = <139 4>;
+			interrupt-names = "intr1";
 			gpio-controller;
 			#gpio-cells = <2>;
 			#interrupt-cells = <2>;
 			ngpios = <254>;
-			linkedsemi,cpu1-sys = <&cpu1_sys>;
-			linkedsemi,exti-pclk-hz = <6250000>;
 			status = "disabled";
 		};
 
