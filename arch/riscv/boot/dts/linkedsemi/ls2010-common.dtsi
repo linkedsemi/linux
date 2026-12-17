@@ -975,7 +975,6 @@
 						 <&clk_cpu1 LS2010_CLK_CPU1_SGETH0_PIPE>,
 						 <&clk_cpu1 LS2010_CLK_CPU1_SGETH0_RX_REF>;
 			linkedsemi,cpu1-sys = <&cpu1_sys>;
-			linkedsemi,cpu0-sys = <&cpu0_sys>;
 			linkedsemi,ana-pipe-sys = <&ana_pipe_sys>;
 			linkedsemi,pcie2-phy-sys = <&pcie2_phy_sys>;
 			linkedsemi,awo-sys = <&sysc_awo>;
@@ -1049,7 +1048,6 @@
 			assigned-clocks = <&clk_periph LS2010_CLK_PERIPH_ETH0_TX_MUX>;
 			assigned-clock-parents = <&clk_cpu0 LS2010_CLK_CPU0_BPLL_125M>;
 			linkedsemi,periph-sys = <&periph_sys>;
-			linkedsemi,cpu1-sys = <&cpu1_sys>;
 			snps,clk-csr = <6>;
 			rx-fifo-depth = <4096>;
 			tx-fifo-depth = <4096>;

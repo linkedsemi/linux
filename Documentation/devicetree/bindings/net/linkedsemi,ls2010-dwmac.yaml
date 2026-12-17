@@ -97,10 +97,6 @@ properties:
     $ref: /schemas/types.yaml#/definitions/phandle
     description: Phandle to the TX queue configuration node.
 
-  linkedsemi,cpu0-sys:
-    $ref: /schemas/types.yaml#/definitions/phandle
-    description: CPU0 system controller register block.
-
   linkedsemi,cpu1-sys:
     $ref: /schemas/types.yaml#/definitions/phandle
     description: CPU1 system controller register block.
@@ -172,7 +168,6 @@ allOf:
           const: linkedsemi,ls2010-dwmac-sgmii
     then:
       required:
-        - linkedsemi,cpu0-sys
         - linkedsemi,cpu1-sys
         - linkedsemi,ana-pipe-sys
         - linkedsemi,pcie2-phy-sys
@@ -180,7 +175,6 @@ allOf:
     else:
       required:
         - linkedsemi,periph-sys
-        - linkedsemi,cpu1-sys
 
 required:
   - compatible
@@ -209,6 +203,5 @@ examples:
         resets = <&rst_periph 0>, <&rst_periph 2>;
         reset-names = "tx", "rx";
         linkedsemi,periph-sys = <&periph_sys>;
-        linkedsemi,cpu1-sys = <&cpu1_sys>;
     };
 ...

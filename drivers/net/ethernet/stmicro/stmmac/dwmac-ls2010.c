@@ -101,7 +101,6 @@ struct ls2010_dwmac {
 	spinlock_t *sysc_lock;
 	struct regmap *periph_sys;
 	struct regmap *cpu1_sys;
-	struct regmap *cpu0_sys;
 	struct regmap *ana_pipe;
 	struct regmap *pcie2_phy;
 	struct regmap *sysc_awo;
@@ -676,15 +675,6 @@ static int ls2010_dwmac_probe(struct platform_device *pdev)
 					     "failed to get linkedsemi,cpu1-sys\n");
 		}
 
-		dwmac->cpu0_sys =
-			syscon_regmap_lookup_by_phandle(pdev->dev.of_node,
-							"linkedsemi,cpu0-sys");
-		if (IS_ERR(dwmac->cpu0_sys)) {
-			return dev_err_probe(&pdev->dev,
-					     PTR_ERR(dwmac->cpu0_sys),
-					     "failed to get linkedsemi,cpu0-sys\n");
-		}
-
 		dwmac->ana_pipe =
 			syscon_regmap_lookup_by_phandle(pdev->dev.of_node,
 							"linkedsemi,ana-pipe-sys");
@@ -719,15 +709,6 @@ static int ls2010_dwmac_probe(struct platform_device *pdev)
 			return dev_err_probe(&pdev->dev,
 					     PTR_ERR(dwmac->periph_sys),
 					     "failed to get linkedsemi,periph-sys\n");
-		}
-
-		dwmac->cpu1_sys =
-			syscon_regmap_lookup_by_phandle(pdev->dev.of_node,
-							"linkedsemi,cpu1-sys");
-		if (IS_ERR(dwmac->cpu1_sys)) {
-			return dev_err_probe(&pdev->dev,
-					     PTR_ERR(dwmac->cpu1_sys),
-					     "failed to get linkedsemi,cpu1-sys\n");
 		}
 	}
 
