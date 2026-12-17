@@ -9,19 +9,18 @@ title: Linkedsemi LS2010 DWC MSHC SDHCI controller
 description: |
   The LS2010 eMMC host is a Synopsys DWC MSHC SDHCI controller with
   Linkedsemi clock, reset, pin control and PIPE delay-line glue. The host
-  supports the 52 MHz eMMC high-speed SDR mode on a fixed 1.8 V I/O supply.
+  supports the 50 MHz eMMC high-speed SDR mode on a fixed 1.8 V I/O supply.
 
 maintainers:
   - Linkedsemi Software <support@linkedsemi.com>
 
 allOf:
-  - $ref: snps,dwcmshc-sdhci.yaml#
+  - $ref: mmc-controller.yaml#
+  - $ref: sdhci-common.yaml#
 
 properties:
   compatible:
-    items:
-      - const: linkedsemi,dwcmshc-sdhci
-      - const: snps,dwcmshc-sdhci
+    const: linkedsemi,dwcmshc-sdhci
 
   reg:
     maxItems: 1
@@ -88,7 +87,7 @@ unevaluatedProperties: false
 examples:
   - |
     mmc@92000000 {
-        compatible = "linkedsemi,dwcmshc-sdhci", "snps,dwcmshc-sdhci";
+        compatible = "linkedsemi,dwcmshc-sdhci";
         reg = <0x0 0x92000000 0x0 0x4000>;
         interrupts = <60 4>;
         clocks = <&clk_pipe 0>, <&clk_pipe 1>, <&clk_pipe 2>,
@@ -105,7 +104,7 @@ examples:
         bus-width = <8>;
         non-removable;
         cap-mmc-highspeed;
-        max-frequency = <52000000>;
+        max-frequency = <50000000>;
         linkedsemi,pipe-sys = <&pipe_syscon>;
         linkedsemi,io-fixed-1v8;
     };
