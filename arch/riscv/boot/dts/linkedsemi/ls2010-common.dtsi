@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: (GPL-2.0 OR MIT)
 /* Copyright (c) 2026 Linkedsemi */
-/* LS2010 SoC-level hardware description - shared by U-Boot and Kernel.
+/* LS2010 SoC-level hardware description — shared by U-Boot and Kernel.
  *
  * Board-level DTS files (ls2010-default-uboot.dts / ls2010-default-linux.dts /
  * ls2010-default-protium-uboot.dts / ls2010-default-protium-linux.dts)
@@ -42,7 +42,7 @@
 			no-map;
 		};
 		gop0: gop@c4000000 {
-			/* GOP option ROM loaded by the E906 from ITB; keep reserved with no-map */
+			/* e906 从 ITB 加载的 GOP option ROM，no-map 保留防止被复用 */
 			reg = <0x0 0xc4000000 0x0 0x10000>;
 			no-map;
 		};
@@ -190,6 +190,21 @@
 
 
 
+	spi_clk: spi-clock {
+		compatible = "fixed-clock";
+		#clock-cells = <0>;
+		clock-frequency = <50000000>;
+		/* 50 MHz: conservative estimate; reconcile with actual clock tree once confirmed. */
+	};
+
+	emmc_vqmmc: regulator-emmc-vqmmc {
+		compatible = "regulator-fixed";
+		regulator-name = "emmc_vqmmc";
+		regulator-min-microvolt = <1800000>;
+		regulator-max-microvolt = <1800000>;
+		regulator-always-on;
+	};
+
 	i3c_clk: i3c-clock {
 		compatible = "fixed-clock";
 		#clock-cells = <0>;
@@ -249,6 +264,7 @@
 			#gpio-cells = <2>;
 			#interrupt-cells = <2>;
 			ngpios = <254>;
+			linkedsemi,exti-pclk-hz = <6250000>;
 			status = "disabled";
 		};
 
@@ -344,7 +360,7 @@
 		};
 
 		/*
-		 * Case-open (chassis intrusion) state, LS2010PIX UM 3.1.12.96
+		 * Case-open (chassis intrusion) state, CMU910PIX UM 3.1.12.96
 		 * and 3.1.12.100: CPU1_SYS_CFG 0x17c bit1 enables the VBAT
 		 * input and bit0 clears the state; 0x18c bit0 reads it
 		 * (0 = triggered, 1 = cleared).  There is no C908 interrupt,
@@ -694,6 +710,7 @@
 			clock-names = "core";
 			#address-cells = <3>;
 			#size-cells = <0>;
+			mctp-controller;
 			status = "disabled";
 		};
 
@@ -863,7 +880,7 @@
 		};
 
 		emmc: mmc@92000000 {
-			compatible = "linkedsemi,dwcmshc-sdhci", "snps,dwcmshc-sdhci";
+			compatible = "linkedsemi,dwcmshc-sdhci";
 			/* reg window is 16 KiB (0x92000000-0x92003FFF) per LS2010PIX User Manual V0.3, Section 3.1.2 System Address map */
 			reg = <0x00 0x92000000 0x0 0x4000>;
 			interrupts = <60 4>;
@@ -895,9 +912,9 @@
 			/* Every card clock comes from the PIPE_SYS divider
 			 * (200 MHz CPLL divided by the register value plus
 			 * one); the SDHCI divider is bypassed.  The ceiling is
-			 * the 52 MHz eMMC high-speed SDR rate, with no HS200.
+			 * the 50 MHz eMMC high-speed SDR rate, with no HS200.
 			 */
-			max-frequency = <52000000>;
+			max-frequency = <50000000>;
 			/* The two cells are the 64 bit property in big endian
 			 * order: the low cell masks CAPABILITIES, the high cell
 			 * masks CAPABILITIES_1.  SDMA (22), ADMA1 (20), the
@@ -914,12 +931,13 @@
 			 * 0x144/0x148 delay line, 200 MHz CPLL source).
 			 */
 			linkedsemi,pipe-sys = <&pipe_syscon>;
+			vqmmc-supply = <&emmc_vqmmc>;
 			linkedsemi,io-fixed-1v8;
 			status = "disabled";
 		};
 
 		sgmii0: ethernet@65000000 {
-			compatible = "linkedsemi,ls2010-dwmac-sgmii", "snps,dwmac-5.20";
+			compatible = "linkedsemi,ls2010-dwmac-sgmii";
 			reg = <0x0 0x65000000 0x0 0x10000>;
 			interrupts = <13 4>;
 			interrupt-names = "macirq";
@@ -947,6 +965,14 @@
 			resets = <&rst_cpu1 0>, <&rst_cpu1 1>,
 				 <&rst_cpu1 2>, <&rst_cpu1 3>;
 			reset-names = "tx", "rx", "tx125", "rx125";
+			assigned-clocks = <&clk_cpu1 LS2010_CLK_CPU1_SGETH0_TX_MUX>,
+					  <&clk_cpu1 LS2010_CLK_CPU1_SGETH0_RX_MUX>,
+					  <&clk_cpu1 LS2010_CLK_CPU1_SGETH0_125_TX_MUX>,
+					  <&clk_cpu1 LS2010_CLK_CPU1_SGETH0_125_RX_MUX>;
+			assigned-clock-parents = <&clk_cpu1 LS2010_CLK_CPU1_SGETH0_PIPE>,
+						 <&clk_cpu1 LS2010_CLK_CPU1_SGETH0_RX_REF>,
+						 <&clk_cpu1 LS2010_CLK_CPU1_SGETH0_PIPE>,
+						 <&clk_cpu1 LS2010_CLK_CPU1_SGETH0_RX_REF>;
 			linkedsemi,cpu1-sys = <&cpu1_sys>;
 			linkedsemi,cpu0-sys = <&cpu0_sys>;
 			linkedsemi,ana-pipe-sys = <&ana_pipe_sys>;
@@ -998,7 +1024,7 @@
 		};
 
 		mac0: ethernet@95000000 {
-			compatible = "linkedsemi,ls2010-dwmac-rgmii", "snps,dwmac-5.20";
+			compatible = "linkedsemi,ls2010-dwmac-rgmii";
 			reg = <0x0 0x95000000 0x0 0x4000>;
 			interrupts = <101 4>;
 			interrupt-names = "macirq";
@@ -1012,11 +1038,15 @@
 				 <&clk_periph LS2010_CLK_PERIPH_ETH0_TX>,
 				 <&clk_periph LS2010_CLK_PERIPH_ETH0_RX>,
 				 <&clk_periph LS2010_CLK_PERIPH_ETH0_TX_MUX>,
+				 <&clk_periph LS2010_CLK_PERIPH_ETH0_RMII_REF>,
 				 <&clk_cpu0 LS2010_CLK_CPU0_BPLL_125M>;
 			clock-names = "stmmaceth", "pclk", "tx", "rx",
+				      "rmii_ref",
 				      "tx_mux", "bpll125";
 			resets = <&rst_periph 0>, <&rst_periph 2>;
 			reset-names = "tx", "rx";
+			assigned-clocks = <&clk_periph LS2010_CLK_PERIPH_ETH0_TX_MUX>;
+			assigned-clock-parents = <&clk_cpu0 LS2010_CLK_CPU0_BPLL_125M>;
 			linkedsemi,periph-sys = <&periph_sys>;
 			linkedsemi,cpu1-sys = <&cpu1_sys>;
 			snps,clk-csr = <6>;
@@ -1066,19 +1096,15 @@
 		fwqspi: spi@61000000 {
 			compatible = "linkedsemi,dwc-ssi-1.01a";
 			reg = <0x0 0x61000000 0x0 0x10000>;
-			/* TRM 3.1 "System Interrupt": fwspi is 44 on the C908 side
-			 * and 58 on the E906 side, always differing by 14.
+			/* TRM 3.1 "System Interrupt": fwspi 在 c908 侧是 44，
+			 * 58 是 e906 侧的编号，两者恒差 14。
 			 */
 			interrupts = <44 4>;
 			#address-cells = <1>;
 			#size-cells = <0>;
 			num-cs = <3>;
 			linkedsemi,internal-dma;
-			clocks = <&clk_cpu1 LS2010_CLK_CPU1_FWSPI_SSI>,
-				 <&clk_cpu1 LS2010_CLK_CPU1_FWSPI_AHB>;
-			clock-names = "spi", "pclk";
-			resets = <&rst_cpu1 LS2010_CPU1_RESET_FWSPI>;
-			reset-names = "spi";
+			clocks = <&spi_clk>;
 			/* U-Boot dw_spi reads spi-max-frequency from this controller
 			 * node and defaults to 500KHz when absent
 			 * (drivers/spi/designware_spi.c), so spi-max-frequency must
@@ -1099,11 +1125,7 @@
 			num-cs = <3>;
 			pinctrl-names = "default";
 			pinctrl-0 = <&spi0_default>;
-			clocks = <&clk_cpu1 LS2010_CLK_CPU1_SPI0_SSI>,
-				 <&clk_cpu1 LS2010_CLK_CPU1_SPI0_AHB>;
-			clock-names = "spi", "pclk";
-			resets = <&rst_cpu1 LS2010_CPU1_RESET_SPI0>;
-			reset-names = "spi";
+			clocks = <&spi_clk>;
 			status = "disabled";
 
 			spidev@0 {
@@ -1121,11 +1143,7 @@
 			#size-cells = <0>;
 			num-cs = <3>;
 			linkedsemi,internal-dma;
-			clocks = <&clk_cpu1 LS2010_CLK_CPU1_SPI1_SSI>,
-				 <&clk_cpu1 LS2010_CLK_CPU1_SPI1_AHB>;
-			clock-names = "spi", "pclk";
-			resets = <&rst_cpu1 LS2010_CPU1_RESET_SPI1>;
-			reset-names = "spi";
+			clocks = <&spi_clk>;
 			pinctrl-names = "default";
 			pinctrl-0 = <&spi1_default>;
 			status = "disabled";
@@ -1138,11 +1156,7 @@
 			#address-cells = <1>;
 			#size-cells = <0>;
 			num-cs = <2>;
-			clocks = <&clk_cpu1 LS2010_CLK_CPU1_SPI2_SSI>,
-				 <&clk_cpu1 LS2010_CLK_CPU1_SPI2_AHB>;
-			clock-names = "spi", "pclk";
-			resets = <&rst_cpu1 LS2010_CPU1_RESET_SPI2>;
-			reset-names = "spi";
+			clocks = <&spi_clk>;
 			pinctrl-names = "default";
 			pinctrl-0 = <&spi2_default>;
 			status = "disabled";

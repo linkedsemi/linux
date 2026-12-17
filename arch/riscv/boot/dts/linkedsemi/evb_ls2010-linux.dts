@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: (GPL-2.0 OR MIT)
 /* Copyright (c) 2026 Linkedsemi */
-/* LS2010 EVB Linux/OpenSBI device tree - Kernel only.
+/* LS2010 EVB Linux/OpenSBI device tree — Kernel only.
  * SoC hardware comes from ls2010-common.dtsi (all nodes disabled by default).
  * This file enables all functional nodes for the running kernel.
  */
@@ -14,7 +14,8 @@
 	model = "LinkedSemi LS2010 EVB";
 
 	chosen {
-		bootargs = "earlycon console=ttyS0,115200 norandmaps no4lvl loglevel=8";
+		//bootargs = "earlycon console=ttyS0,115200 norandmaps no4lvl loglevel=8 ignore_loglevel dyndbg=\"file drivers/usb/host/xhci* +p; file drivers/usb/core/hub.c +p; file drivers/net/ethernet/stmicro/stmmac* +p;\"";
+		bootargs = "earlycon console=ttyS0,115200 norandmaps no4lvl loglevel=8 ignore_loglevel ";
 		stdout-path = &uart12;
 	};
 };
@@ -194,7 +195,6 @@
 };
 &i3c0 {
 	status = "okay";
-	mctp-controller;
 	i3c-scl-hz = <12500000>;
 	i2c-scl-hz = <1000000>;
 	linkedsemi,sclh-ns = <100>;
@@ -211,4 +211,4 @@
 // &ls_mmbi { status = "okay"; };
 &peci0 { status = "okay"; };
 &trng0 { status = "okay"; };
-/* PECI1 is not brought out to any physical ball; keep disabled */
+/* PECI1 not brought out to any physical ball — keep disabled */
