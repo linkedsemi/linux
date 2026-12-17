@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: (GPL-2.0 OR MIT)
 /* Copyright (c) 2026 Linkedsemi */
-/* LS2010 SoC-level hardware description — shared by U-Boot and Kernel.
+/* LS2010 SoC-level hardware description - shared by U-Boot and Kernel.
  *
  * Board-level DTS files (ls2010-default-uboot.dts / ls2010-default-linux.dts /
  * ls2010-default-protium-uboot.dts / ls2010-default-protium-linux.dts)
@@ -9,6 +9,7 @@
  */
 
 #include <dt-bindings/i2c/i2c.h>
+#include <dt-bindings/reset/linkedsemi,ls2010.h>
 #include "ls2010-clocks.dtsi"
 #include "ls2010-mailbox.dtsi"
 #include "ls2010-pinctrl.dtsi"
@@ -25,7 +26,10 @@
 
 	memory@c0000000 {
 		device_type = "memory";
-		reg = <0x0 0xc0000000 0x0 0x80000000>;
+		/* 2 GiB of DDR at 0xc0000000 with the last 1 MiB left out,
+		 * matching the U-Boot memory node.
+		 */
+		reg = <0x0 0xc0000000 0x0 0x7ff00000>;
 	};
 
 	reserved_memory: reserved-memory {
@@ -38,7 +42,7 @@
 			no-map;
 		};
 		gop0: gop@c4000000 {
-			/* e906 从 ITB 加载的 GOP option ROM，no-map 保留防止被复用 */
+			/* GOP option ROM loaded by the E906 from ITB; keep reserved with no-map */
 			reg = <0x0 0xc4000000 0x0 0x10000>;
 			no-map;
 		};
@@ -184,18 +188,7 @@
 		};
 	};
 
-	emmc_clk: emmc-clock {
-		compatible = "fixed-clock";
-		#clock-cells = <0>;
-		clock-frequency = <200000000>;
-	};
 
-	spi_clk: spi-clock {
-		compatible = "fixed-clock";
-		#clock-cells = <0>;
-		clock-frequency = <50000000>;
-		/* 50 MHz: conservative estimate; reconcile with actual clock tree once confirmed. */
-	};
 
 	i3c_clk: i3c-clock {
 		compatible = "fixed-clock";
@@ -264,9 +257,29 @@
 			reg = <0x0 0x96000000 0x0 0x1000>;
 		};
 
+		ddr_sys: syscon@a4020000 {
+			compatible = "syscon";
+			reg = <0x0 0xa4020000 0x0 0x1000>;
+		};
+
 		cpu0_sys: syscon@01300000 {
 			compatible = "syscon";
 			reg = <0x0 0x01300000 0x0 0x1000>;
+		};
+
+		ana_pipe_sys: syscon@a0000000 {
+			compatible = "syscon";
+			reg = <0x0 0xa0000000 0x0 0x1000>;
+		};
+
+		pcie2_phy_sys: syscon@a0006000 {
+			compatible = "syscon";
+			reg = <0x0 0xa0006000 0x0 0x1000>;
+		};
+
+		sysc_awo: syscon@a0003000 {
+			compatible = "syscon";
+			reg = <0x0 0xa0003000 0x0 0x1000>;
 		};
 
 		otp: otp@1116000 {
@@ -331,7 +344,7 @@
 		};
 
 		/*
-		 * Case-open (chassis intrusion) state, CMU910PIX UM 3.1.12.96
+		 * Case-open (chassis intrusion) state, LS2010PIX UM 3.1.12.96
 		 * and 3.1.12.100: CPU1_SYS_CFG 0x17c bit1 enables the VBAT
 		 * input and bit0 clears the state; 0x18c bit0 reads it
 		 * (0 = triggered, 1 = cleared).  There is no C908 interrupt,
@@ -374,247 +387,279 @@
 			compatible = "linkedsemi,ls2010-i2c";
 			reg = <0x00 0x96002000 0x0 0x1000>;
 			interrupts = <83 4>;
-			bus-frequency = <400000>;
-			linkedsemi,i2cclk-frequency = <200000000>;
-			linkedsemi,reset-syscon = <&periph_sys>;
-			linkedsemi,reset-reg = <0x78>;
-			linkedsemi,reset-clr-reg = <0x7c>;
-			linkedsemi,reset-set-bit = <5>;
-			linkedsemi,reset-clr-bit = <5>;
+			clock-frequency = <400000>;
+			clocks = <&clk_periph LS2010_CLK_PERIPH_I2C0_APB>;
+			clock-names = "apb";
+			resets = <&rst_periph LS2010_PERIPH_RESET_I2C0>;
+			reset-names = "i2c";
 			pinctrl-names = "default";
 			pinctrl-0 = <&i2c0_default>;
 			status = "disabled";
-			mctp-controller;
 
-			eeprom@50 {
-				compatible = "atmel,24c256";
-				reg = <0x50>;
-				pagesize = <64>;
-			};
+			#address-cells = <1>;
+			#size-cells = <0>;
 
-			ipmb@10 {
-				compatible = "ipmb-dev";
-				reg = <0x10>;
-				i2c-protocol;
-			};
-
-			ipmi-ipmb@40 {
-				compatible = "ipmi-ipmb";
-				device_type = "ipmi";
-				reg = <0x40>;
-				bmcaddr = /bits/ 8 <0x20>;
-				retry-time = <250>;
-				max-retries = <1>;
-			};
-
-			mctp@30 {
-				compatible = "mctp-i2c-controller";
-				reg = <(0x30 | I2C_OWN_SLAVE_ADDRESS)>;
-			};
 		};
 
 		i2c1: i2c@96003000 {
 			compatible = "linkedsemi,ls2010-i2c";
 			reg = <0x00 0x96003000 0x0 0x1000>;
 			interrupts = <82 4>;
-			bus-frequency = <400000>;
-			linkedsemi,i2cclk-frequency = <200000000>;
-			linkedsemi,reset-syscon = <&periph_sys>;
-			linkedsemi,reset-reg = <0x78>;
-			linkedsemi,reset-clr-reg = <0x7c>;
-			linkedsemi,reset-set-bit = <6>;
-			linkedsemi,reset-clr-bit = <6>;
+			clock-frequency = <400000>;
+			clocks = <&clk_periph LS2010_CLK_PERIPH_I2C1_APB>;
+			clock-names = "apb";
+			resets = <&rst_periph LS2010_PERIPH_RESET_I2C1>;
+			reset-names = "i2c";
 			pinctrl-names = "default";
 			pinctrl-0 = <&i2c1_default>;
 			status = "disabled";
+
+			#address-cells = <1>;
+			#size-cells = <0>;
 		};
 
 		i2c2: i2c@96004000 {
 			compatible = "linkedsemi,ls2010-i2c";
 			reg = <0x00 0x96004000 0x0 0x1000>;
 			interrupts = <81 4>;
-			bus-frequency = <400000>;
-			linkedsemi,i2cclk-frequency = <200000000>;
-			linkedsemi,reset-syscon = <&periph_sys>;
-			linkedsemi,reset-reg = <0x78>;
-			linkedsemi,reset-clr-reg = <0x7c>;
-			linkedsemi,reset-set-bit = <7>;
-			linkedsemi,reset-clr-bit = <7>;
+			clock-frequency = <400000>;
+			clocks = <&clk_periph LS2010_CLK_PERIPH_I2C2_APB>;
+			clock-names = "apb";
+			resets = <&rst_periph LS2010_PERIPH_RESET_I2C2>;
+			reset-names = "i2c";
+			pinctrl-names = "default";
+			pinctrl-0 = <&i2c2_default>;
 			status = "disabled";
+
+			#address-cells = <1>;
+			#size-cells = <0>;
 		};
 
 		i2c3: i2c@96005000 {
 			compatible = "linkedsemi,ls2010-i2c";
 			reg = <0x00 0x96005000 0x0 0x1000>;
 			interrupts = <80 4>;
-			bus-frequency = <400000>;
-			linkedsemi,i2cclk-frequency = <200000000>;
-			linkedsemi,reset-syscon = <&periph_sys>;
-			linkedsemi,reset-reg = <0x78>;
-			linkedsemi,reset-clr-reg = <0x7c>;
-			linkedsemi,reset-set-bit = <8>;
-			linkedsemi,reset-clr-bit = <8>;
+			clock-frequency = <400000>;
+			clocks = <&clk_periph LS2010_CLK_PERIPH_I2C3_APB>;
+			clock-names = "apb";
+			resets = <&rst_periph LS2010_PERIPH_RESET_I2C3>;
+			reset-names = "i2c";
+			pinctrl-names = "default";
+			pinctrl-0 = <&i2c3_default>;
 			status = "disabled";
+
+			#address-cells = <1>;
+			#size-cells = <0>;
 		};
 
 		i2c4: i2c@96006000 {
 			compatible = "linkedsemi,ls2010-i2c";
 			reg = <0x00 0x96006000 0x0 0x1000>;
 			interrupts = <79 4>;
-			bus-frequency = <400000>;
-			linkedsemi,i2cclk-frequency = <200000000>;
-			linkedsemi,reset-syscon = <&periph_sys>;
-			linkedsemi,reset-reg = <0x78>;
-			linkedsemi,reset-clr-reg = <0x7c>;
-			linkedsemi,reset-set-bit = <9>;
-			linkedsemi,reset-clr-bit = <9>;
+			clock-frequency = <400000>;
+			clocks = <&clk_periph LS2010_CLK_PERIPH_I2C4_APB>;
+			clock-names = "apb";
+			resets = <&rst_periph LS2010_PERIPH_RESET_I2C4>;
+			reset-names = "i2c";
+			pinctrl-names = "default";
+			pinctrl-0 = <&i2c4_default>;
 			status = "disabled";
+
+			#address-cells = <1>;
+			#size-cells = <0>;
 		};
 
 		i2c5: i2c@96007000 {
 			compatible = "linkedsemi,ls2010-i2c";
 			reg = <0x00 0x96007000 0x0 0x1000>;
 			interrupts = <78 4>;
-			bus-frequency = <400000>;
-			linkedsemi,i2cclk-frequency = <200000000>;
-			linkedsemi,reset-syscon = <&periph_sys>;
-			linkedsemi,reset-reg = <0x78>;
-			linkedsemi,reset-clr-reg = <0x7c>;
-			linkedsemi,reset-set-bit = <10>;
-			linkedsemi,reset-clr-bit = <10>;
+			clock-frequency = <400000>;
+			clocks = <&clk_periph LS2010_CLK_PERIPH_I2C5_APB>;
+			clock-names = "apb";
+			resets = <&rst_periph LS2010_PERIPH_RESET_I2C5>;
+			reset-names = "i2c";
+			pinctrl-names = "default";
+			pinctrl-0 = <&i2c5_default>;
 			status = "disabled";
 
 			#address-cells = <1>;
 			#size-cells = <0>;
 
-			/* PSU1 PMBus (MISC CONN: 0xB0 → 7-bit 0x58, Page B) */
-			psu1_pmbus_b: pmbus@58 { compatible = "pmbus"; reg = <0x58>; };
-			/* PSU2 PMBus (MISC CONN: 0xB2 → 7-bit 0x59, Page B) */
-			psu2_pmbus_b: pmbus@59 { compatible = "pmbus"; reg = <0x59>; };
-			/* PSU3 PMBus (MISC CONN: 0xB4 → 7-bit 0x5A, Page B) */
-			psu3_pmbus_b: pmbus@5a { compatible = "pmbus"; reg = <0x5a>; };
-			/* PSU4 PMBus (MISC CONN: 0xB6 → 7-bit 0x5B, Page B) */
-			psu4_pmbus_b: pmbus@5b { compatible = "pmbus"; reg = <0x5b>; };
 		};
 
 		i2c6: i2c@96008000 {
 			compatible = "linkedsemi,ls2010-i2c";
 			reg = <0x00 0x96008000 0x0 0x1000>;
 			interrupts = <77 4>;
-			bus-frequency = <400000>;
-			linkedsemi,i2cclk-frequency = <200000000>;
-			linkedsemi,reset-syscon = <&periph_sys>;
-			linkedsemi,reset-reg = <0x78>;
-			linkedsemi,reset-clr-reg = <0x7c>;
-			linkedsemi,reset-set-bit = <11>;
-			linkedsemi,reset-clr-bit = <11>;
+			clock-frequency = <400000>;
+			clocks = <&clk_periph LS2010_CLK_PERIPH_I2C6_APB>;
+			clock-names = "apb";
+			resets = <&rst_periph LS2010_PERIPH_RESET_I2C6>;
+			reset-names = "i2c";
+			pinctrl-names = "default";
+			pinctrl-0 = <&i2c6_default>;
 			status = "disabled";
+
+			#address-cells = <1>;
+			#size-cells = <0>;
 		};
 
 		i2c7: i2c@96009000 {
 			compatible = "linkedsemi,ls2010-i2c";
 			reg = <0x00 0x96009000 0x0 0x1000>;
 			interrupts = <76 4>;
-			bus-frequency = <400000>;
-			linkedsemi,i2cclk-frequency = <200000000>;
-			linkedsemi,reset-syscon = <&periph_sys>;
-			linkedsemi,reset-reg = <0x78>;
-			linkedsemi,reset-clr-reg = <0x7c>;
-			linkedsemi,reset-set-bit = <12>;
-			linkedsemi,reset-clr-bit = <12>;
+			clock-frequency = <400000>;
+			clocks = <&clk_periph LS2010_CLK_PERIPH_I2C7_APB>;
+			clock-names = "apb";
+			resets = <&rst_periph LS2010_PERIPH_RESET_I2C7>;
+			reset-names = "i2c";
+			pinctrl-names = "default";
+			pinctrl-0 = <&i2c7_default>;
 			status = "disabled";
+
+			#address-cells = <1>;
+			#size-cells = <0>;
 		};
 
 		i2c8: i2c@9600a000 {
 			compatible = "linkedsemi,ls2010-i2c";
 			reg = <0x00 0x9600a000 0x0 0x1000>;
 			interrupts = <75 4>;
-			bus-frequency = <400000>;
-			linkedsemi,i2cclk-frequency = <200000000>;
-			linkedsemi,reset-syscon = <&periph_sys>;
-			linkedsemi,reset-reg = <0x78>;
-			linkedsemi,reset-clr-reg = <0x7c>;
-			linkedsemi,reset-set-bit = <13>;
-			linkedsemi,reset-clr-bit = <13>;
+			clock-frequency = <400000>;
+			clocks = <&clk_periph LS2010_CLK_PERIPH_I2C8_APB>;
+			clock-names = "apb";
+			resets = <&rst_periph LS2010_PERIPH_RESET_I2C8>;
+			reset-names = "i2c";
+			pinctrl-names = "default";
+			pinctrl-0 = <&i2c8_default>;
 			status = "disabled";
+
+			#address-cells = <1>;
+			#size-cells = <0>;
 		};
 
 		i2c9: i2c@9600b000 {
 			compatible = "linkedsemi,ls2010-i2c";
 			reg = <0x00 0x9600b000 0x0 0x1000>;
 			interrupts = <74 4>;
-			bus-frequency = <400000>;
-			linkedsemi,i2cclk-frequency = <200000000>;
-			linkedsemi,reset-syscon = <&periph_sys>;
-			linkedsemi,reset-reg = <0x78>;
-			linkedsemi,reset-clr-reg = <0x7c>;
-			linkedsemi,reset-set-bit = <14>;
-			linkedsemi,reset-clr-bit = <14>;
+			clock-frequency = <400000>;
+			clocks = <&clk_periph LS2010_CLK_PERIPH_I2C9_APB>;
+			clock-names = "apb";
+			resets = <&rst_periph LS2010_PERIPH_RESET_I2C9>;
+			reset-names = "i2c";
+			pinctrl-names = "default";
+			pinctrl-0 = <&i2c9_default>;
 			status = "disabled";
+
+			#address-cells = <1>;
+			#size-cells = <0>;
+
 		};
 
 		i2c10: i2c@9600c000 {
 			compatible = "linkedsemi,ls2010-i2c";
 			reg = <0x00 0x9600c000 0x0 0x1000>;
 			interrupts = <73 4>;
-			bus-frequency = <400000>;
-			linkedsemi,i2cclk-frequency = <200000000>;
-			linkedsemi,reset-syscon = <&periph_sys>;
-			linkedsemi,reset-reg = <0x78>;
-			linkedsemi,reset-clr-reg = <0x7c>;
-			linkedsemi,reset-set-bit = <15>;
-			linkedsemi,reset-clr-bit = <15>;
+			clock-frequency = <400000>;
+			clocks = <&clk_periph LS2010_CLK_PERIPH_I2C10_APB>;
+			clock-names = "apb";
+			resets = <&rst_periph LS2010_PERIPH_RESET_I2C10>;
+			reset-names = "i2c";
+			pinctrl-names = "default";
+			pinctrl-0 = <&i2c10_default>;
 			status = "disabled";
+
+			#address-cells = <1>;
+			#size-cells = <0>;
 		};
 
 		i2c11: i2c@9600d000 {
 			compatible = "linkedsemi,ls2010-i2c";
 			reg = <0x00 0x9600d000 0x0 0x1000>;
 			interrupts = <72 4>;
-			bus-frequency = <400000>;
-			linkedsemi,i2cclk-frequency = <200000000>;
-			linkedsemi,reset-syscon = <&periph_sys>;
-			linkedsemi,reset-reg = <0x78>;
-			linkedsemi,reset-clr-reg = <0x7c>;
-			linkedsemi,reset-set-bit = <16>;
-			linkedsemi,reset-clr-bit = <16>;
+			clock-frequency = <400000>;
+			clocks = <&clk_periph LS2010_CLK_PERIPH_I2C11_APB>;
+			clock-names = "apb";
+			resets = <&rst_periph LS2010_PERIPH_RESET_I2C11>;
+			reset-names = "i2c";
+			pinctrl-names = "default";
+			pinctrl-0 = <&i2c11_default>;
 			status = "disabled";
+
+			#address-cells = <1>;
+			#size-cells = <0>;
 		};
 
 		i2c12: i2c@42008000 {
 			compatible = "linkedsemi,ls2010-i2c";
 			reg = <0x00 0x42008000 0x0 0x1000>;
 			interrupts = <41 4>;
-			bus-frequency = <400000>;
-			linkedsemi,i2cclk-frequency = <200000000>;
+			clock-frequency = <400000>;
+			clocks = <&clk_cpu0 LS2010_CLK_CPU0_I2C12_APB>;
+			clock-names = "apb";
+			resets = <&rst_cpu0 LS2010_CPU0_RESET_I2C12>;
+			reset-names = "i2c";
+			pinctrl-names = "default";
+			pinctrl-0 = <&i2c12_default>;
 			status = "disabled";
+
+			#address-cells = <1>;
+			#size-cells = <0>;
+
 		};
 
 		i2c13: i2c@42009000 {
 			compatible = "linkedsemi,ls2010-i2c";
 			reg = <0x00 0x42009000 0x0 0x1000>;
 			interrupts = <40 4>;
-			bus-frequency = <400000>;
-			linkedsemi,i2cclk-frequency = <200000000>;
+			clock-frequency = <400000>;
+			clocks = <&clk_cpu0 LS2010_CLK_CPU0_I2C13_APB>;
+			clock-names = "apb";
+			resets = <&rst_cpu0 LS2010_CPU0_RESET_I2C13>;
+			reset-names = "i2c";
+			pinctrl-names = "default";
+			pinctrl-0 = <&i2c13_default>;
 			status = "disabled";
+
+			#address-cells = <1>;
+			#size-cells = <0>;
+
 		};
 
 		i2c14: i2c@4200a000 {
 			compatible = "linkedsemi,ls2010-i2c";
 			reg = <0x00 0x4200a000 0x0 0x1000>;
 			interrupts = <39 4>;
-			bus-frequency = <400000>;
-			linkedsemi,i2cclk-frequency = <200000000>;
+			clock-frequency = <400000>;
+			clocks = <&clk_cpu0 LS2010_CLK_CPU0_I2C14_APB>;
+			clock-names = "apb";
+			resets = <&rst_cpu0 LS2010_CPU0_RESET_I2C14>;
+			reset-names = "i2c";
+			pinctrl-names = "default";
+			pinctrl-0 = <&i2c14_default>;
 			status = "disabled";
+
+			#address-cells = <1>;
+			#size-cells = <0>;
+
 		};
 
 		i2c15: i2c@4200b000 {
 			compatible = "linkedsemi,ls2010-i2c";
 			reg = <0x00 0x4200b000 0x0 0x1000>;
 			interrupts = <38 4>;
-			bus-frequency = <400000>;
-			linkedsemi,i2cclk-frequency = <200000000>;
+			clock-frequency = <400000>;
+			clocks = <&clk_cpu0 LS2010_CLK_CPU0_I2C15_APB>;
+			clock-names = "apb";
+			resets = <&rst_cpu0 LS2010_CPU0_RESET_I2C15>;
+			reset-names = "i2c";
+			pinctrl-names = "default";
+			pinctrl-0 = <&i2c15_default>;
 			status = "disabled";
+
+			#address-cells = <1>;
+			#size-cells = <0>;
+
 		};
 
 		peci0: peci@01302000 {
@@ -650,7 +695,6 @@
 			#address-cells = <3>;
 			#size-cells = <0>;
 			status = "disabled";
-			mctp-controller;
 		};
 
 		i3c1: i3c@01305000 {
@@ -819,64 +863,130 @@
 		};
 
 		emmc: mmc@92000000 {
-			compatible = "linkedsemi,dwcmshc-sdhci";
+			compatible = "linkedsemi,dwcmshc-sdhci", "snps,dwcmshc-sdhci";
 			/* reg window is 16 KiB (0x92000000-0x92003FFF) per LS2010PIX User Manual V0.3, Section 3.1.2 System Address map */
 			reg = <0x00 0x92000000 0x0 0x4000>;
 			interrupts = <60 4>;
-			clocks = <&emmc_clk>;
-			clock-names = "core";
+			clocks = <&clk_pipe LS2010_CLK_PIPE_EMMC_AXI>,
+				 <&clk_pipe LS2010_CLK_PIPE_EMMC_AHB>,
+				 <&clk_pipe LS2010_CLK_PIPE_EMMC_CORE>,
+				 <&clk_pipe LS2010_CLK_PIPE_EMMC_TM>,
+				 <&clk_pipe LS2010_CLK_PIPE_EMMC_CCLK_TX>,
+				 <&clk_pipe LS2010_CLK_PIPE_EMMC_CCLK_RX>,
+				 <&clk_xtal_25m>,
+				 <&clk_cpu0 LS2010_CLK_CPU0_CPLL_200M>,
+				 <&clk_pipe LS2010_CLK_PIPE_EMMC_PAD>,
+				 <&clk_pipe LS2010_CLK_PIPE_EMMC_TX_MUX>,
+				 <&clk_pipe LS2010_CLK_PIPE_EMMC_RX_MUX>,
+				 <&clk_pipe LS2010_CLK_PIPE_EMMC_CORE_MUX>,
+				 <&clk_pipe LS2010_CLK_PIPE_EMMC_TM_MUX>;
+			clock-names = "axi", "ahb", "core", "tm", "tx", "rx",
+				      "xtal25", "cpll200", "pad", "tx_mux",
+				      "rx_mux", "core_mux", "tm_mux";
+			resets = <&rst_pipe 23>, <&rst_pipe 24>,
+				 <&rst_pipe 10>, <&rst_pipe 11>,
+				 <&rst_pipe 12>, <&rst_pipe 13>;
+			reset-names = "axi", "ahb", "core", "tx", "tm", "rx";
+			pinctrl-names = "default";
+			pinctrl-0 = <&emmc_default>, <&emmc_rst_default>;
 			bus-width = <8>;
 			non-removable;
 			cap-mmc-highspeed;
-			mmc-hs200-1_8v;
-			max-frequency = <200000000>;
+			/* Every card clock comes from the PIPE_SYS divider
+			 * (200 MHz CPLL divided by the register value plus
+			 * one); the SDHCI divider is bypassed.  The ceiling is
+			 * the 52 MHz eMMC high-speed SDR rate, with no HS200.
+			 */
+			max-frequency = <52000000>;
+			/* The two cells are the 64 bit property in big endian
+			 * order: the low cell masks CAPABILITIES, the high cell
+			 * masks CAPABILITIES_1.  SDMA (22), ADMA1 (20), the
+			 * 64 bit modes (28, 27) and CAPABILITIES_1 bit 1
+			 * (SDR104) stay masked, ADMA2 (19) is left enabled:
+			 * the host reports only a 10 MHz base clock and every
+			 * card clock comes from the PIPE_SYS divider, so the
+			 * 64 bit paths buy nothing.  ADMA2 with 32 bit
+			 * descriptors stays enabled.
+			 */
+			sdhci-caps-mask = <0x00000002 0x18500000>;
+			/* PIPE_SYS holds the divider and the delay line that
+			 * generate the card clock (offset 0x80 tx divider,
+			 * 0x144/0x148 delay line, 200 MHz CPLL source).
+			 */
+			linkedsemi,pipe-sys = <&pipe_syscon>;
+			linkedsemi,io-fixed-1v8;
 			status = "disabled";
 		};
 
 		sgmii0: ethernet@65000000 {
-			/* linkedsemi,lsbmc-evk-dwmac first: U-Boot binds its
-			 * DWC EQoS driver on it; the kernel still binds via
-			 * "linkedsemi,dwmac" (stmmac).
-			 */
-			compatible = "linkedsemi,dwmac-5.20";
+			compatible = "linkedsemi,ls2010-dwmac-sgmii", "snps,dwmac-5.20";
 			reg = <0x0 0x65000000 0x0 0x10000>;
 			interrupts = <13 4>;
 			interrupt-names = "macirq";
 			phy-mode = "sgmii";
-			rx-fifo-depth = <2048>;
-			tx-fifo-depth = <2048>;
-			snps,ps-speed = <1000>;
-			snps,tso;
-			snps,txpbl = <16>;
-			snps,rxpbl = <16>;
+			phy-handle = <&sgmii0_phy7>;
+			max-speed = <1000>;
+			pinctrl-names = "default";
+			pinctrl-0 = <&mdio2_default>;
+			clocks = <&clk_cpu1 LS2010_CLK_CPU1_SGETH0_AXI>,
+				 <&clk_cpu1 LS2010_CLK_CPU1_SGETH0_AHB>,
+				 <&clk_cpu1 LS2010_CLK_CPU1_SGETH0_TX>,
+				 <&clk_cpu1 LS2010_CLK_CPU1_SGETH0_RX>,
+				 <&clk_cpu1 LS2010_CLK_CPU1_SGETH0_125_TX>,
+				 <&clk_cpu1 LS2010_CLK_CPU1_SGETH0_125_RX>,
+				 <&clk_cpu1 LS2010_CLK_CPU1_SGETH0_TX_MUX>,
+				 <&clk_cpu1 LS2010_CLK_CPU1_SGETH0_RX_MUX>,
+				 <&clk_cpu1 LS2010_CLK_CPU1_SGETH0_125_TX_MUX>,
+				 <&clk_cpu1 LS2010_CLK_CPU1_SGETH0_125_RX_MUX>,
+				 <&clk_cpu1 LS2010_CLK_CPU1_SGETH0_PIPE>,
+				 <&clk_cpu1 LS2010_CLK_CPU1_SGETH0_RX_REF>;
+			clock-names = "stmmaceth", "pclk", "tx", "rx",
+				      "tx125", "rx125", "tx_mux", "rx_mux",
+				      "tx125_mux", "rx125_mux", "pipe_ref",
+				      "rx_ref";
+			resets = <&rst_cpu1 0>, <&rst_cpu1 1>,
+				 <&rst_cpu1 2>, <&rst_cpu1 3>;
+			reset-names = "tx", "rx", "tx125", "rx125";
+			linkedsemi,cpu1-sys = <&cpu1_sys>;
+			linkedsemi,cpu0-sys = <&cpu0_sys>;
+			linkedsemi,ana-pipe-sys = <&ana_pipe_sys>;
+			linkedsemi,pcie2-phy-sys = <&pcie2_phy_sys>;
+			linkedsemi,awo-sys = <&sysc_awo>;
+			snps,clk-csr = <4>;
+			rx-fifo-depth = <4096>;
+			tx-fifo-depth = <4096>;
+			snps,txpbl = <32>;
+			snps,rxpbl = <32>;
 			status = "disabled";
 
-			snps,mtl-rx-config = <&mtl_rx_setup_1>;
-			snps,mtl-tx-config = <&mtl_tx_setup_1>;
-			snps,axi-config = <&stmmac_axi_config_0>;
-			stmmac_axi_config_0: stmmac-axi-config {
+			snps,mtl-rx-config = <&mtl_rx_setup_sgmii0>;
+			snps,mtl-tx-config = <&mtl_tx_setup_sgmii0>;
+			snps,axi-config = <&stmmac_axi_config_sgmii0>;
+			stmmac_axi_config_sgmii0: stmmac-axi-config {
 				snps,wr_osr_lmt = <0x7>;
 				snps,rd_osr_lmt = <0x7>;
-				snps,blen = <0 0 0 0 16 8 4>;
+				snps,blen = <32 16 8 4 0 0 0>;
 			};
-			mtl_rx_setup_1: rx-queues-config {
-				snps,rx-queues-to-use = <4>;
+			mtl_rx_setup_sgmii0: rx-queues-config {
+				snps,rx-queues-to-use = <1>;
 				queue0 {};
-				queue1 {};
-				queue2 {};
-				queue3 {};
 			};
 
-			mtl_tx_setup_1: tx-queues-config {
-				snps,tx-queues-to-use = <4>;
+			mtl_tx_setup_sgmii0: tx-queues-config {
+				snps,tx-queues-to-use = <1>;
 				queue0 {};
-				queue1 {};
-				queue2 {};
-				queue3 {};
 			};
-			fixed-link {
-				speed = <1000>;
-				full-duplex;
+
+			sgmii0_mdio: mdio {
+				compatible = "snps,dwmac-mdio";
+				#address-cells = <1>;
+				#size-cells = <0>;
+
+				sgmii0_phy7: ethernet-phy@7 {
+					compatible = "ethernet-phy-id001c.c916",
+						     "ethernet-phy-ieee802.3-c22";
+					reg = <0x7>;
+				};
 			};
 		};
 
@@ -885,6 +995,66 @@
 			reg = <0x0 0x94000000 0x0 0x10000>;
 			interrupts = <65 4>;
 			status = "disabled";
+		};
+
+		mac0: ethernet@95000000 {
+			compatible = "linkedsemi,ls2010-dwmac-rgmii", "snps,dwmac-5.20";
+			reg = <0x0 0x95000000 0x0 0x4000>;
+			interrupts = <101 4>;
+			interrupt-names = "macirq";
+			phy-mode = "rgmii";
+			phy-handle = <&mac0_phy0>;
+			max-speed = <1000>;
+			pinctrl-names = "default";
+			pinctrl-0 = <&rgmii0_default>;
+			clocks = <&clk_periph LS2010_CLK_PERIPH_ETH0_AXI>,
+				 <&clk_periph LS2010_CLK_PERIPH_ETH0_AHB>,
+				 <&clk_periph LS2010_CLK_PERIPH_ETH0_TX>,
+				 <&clk_periph LS2010_CLK_PERIPH_ETH0_RX>,
+				 <&clk_periph LS2010_CLK_PERIPH_ETH0_TX_MUX>,
+				 <&clk_cpu0 LS2010_CLK_CPU0_BPLL_125M>;
+			clock-names = "stmmaceth", "pclk", "tx", "rx",
+				      "tx_mux", "bpll125";
+			resets = <&rst_periph 0>, <&rst_periph 2>;
+			reset-names = "tx", "rx";
+			linkedsemi,periph-sys = <&periph_sys>;
+			linkedsemi,cpu1-sys = <&cpu1_sys>;
+			snps,clk-csr = <6>;
+			rx-fifo-depth = <4096>;
+			tx-fifo-depth = <4096>;
+			snps,txpbl = <32>;
+			snps,rxpbl = <32>;
+			status = "disabled";
+
+			snps,mtl-rx-config = <&mtl_rx_setup_mac0>;
+			snps,mtl-tx-config = <&mtl_tx_setup_mac0>;
+			snps,axi-config = <&stmmac_axi_config_mac0>;
+			stmmac_axi_config_mac0: stmmac-axi-config {
+				snps,wr_osr_lmt = <0x7>;
+				snps,rd_osr_lmt = <0x7>;
+				snps,blen = <32 16 8 4 0 0 0>;
+			};
+			mtl_rx_setup_mac0: rx-queues-config {
+				snps,rx-queues-to-use = <1>;
+				queue0 {};
+			};
+
+			mtl_tx_setup_mac0: tx-queues-config {
+				snps,tx-queues-to-use = <1>;
+				queue0 {};
+			};
+
+			mac0_mdio: mdio {
+				compatible = "snps,dwmac-mdio";
+				#address-cells = <1>;
+				#size-cells = <0>;
+
+				mac0_phy0: ethernet-phy@6 {
+					compatible = "ethernet-phy-id001c.c916",
+						     "ethernet-phy-ieee802.3-c22";
+					reg = <0x6>;
+				};
+			};
 		};
 
 		pipe_syscon: syscon@90928000 {
@@ -896,15 +1066,19 @@
 		fwqspi: spi@61000000 {
 			compatible = "linkedsemi,dwc-ssi-1.01a";
 			reg = <0x0 0x61000000 0x0 0x10000>;
-			/* TRM 3.1 "System Interrupt": fwspi 在 c908 侧是 44，
-			 * 58 是 e906 侧的编号，两者恒差 14。
+			/* TRM 3.1 "System Interrupt": fwspi is 44 on the C908 side
+			 * and 58 on the E906 side, always differing by 14.
 			 */
 			interrupts = <44 4>;
 			#address-cells = <1>;
 			#size-cells = <0>;
 			num-cs = <3>;
 			linkedsemi,internal-dma;
-			clocks = <&spi_clk>;
+			clocks = <&clk_cpu1 LS2010_CLK_CPU1_FWSPI_SSI>,
+				 <&clk_cpu1 LS2010_CLK_CPU1_FWSPI_AHB>;
+			clock-names = "spi", "pclk";
+			resets = <&rst_cpu1 LS2010_CPU1_RESET_FWSPI>;
+			reset-names = "spi";
 			/* U-Boot dw_spi reads spi-max-frequency from this controller
 			 * node and defaults to 500KHz when absent
 			 * (drivers/spi/designware_spi.c), so spi-max-frequency must
@@ -925,7 +1099,11 @@
 			num-cs = <3>;
 			pinctrl-names = "default";
 			pinctrl-0 = <&spi0_default>;
-			clocks = <&spi_clk>;
+			clocks = <&clk_cpu1 LS2010_CLK_CPU1_SPI0_SSI>,
+				 <&clk_cpu1 LS2010_CLK_CPU1_SPI0_AHB>;
+			clock-names = "spi", "pclk";
+			resets = <&rst_cpu1 LS2010_CPU1_RESET_SPI0>;
+			reset-names = "spi";
 			status = "disabled";
 
 			spidev@0 {
@@ -943,7 +1121,11 @@
 			#size-cells = <0>;
 			num-cs = <3>;
 			linkedsemi,internal-dma;
-			clocks = <&spi_clk>;
+			clocks = <&clk_cpu1 LS2010_CLK_CPU1_SPI1_SSI>,
+				 <&clk_cpu1 LS2010_CLK_CPU1_SPI1_AHB>;
+			clock-names = "spi", "pclk";
+			resets = <&rst_cpu1 LS2010_CPU1_RESET_SPI1>;
+			reset-names = "spi";
 			pinctrl-names = "default";
 			pinctrl-0 = <&spi1_default>;
 			status = "disabled";
@@ -956,7 +1138,11 @@
 			#address-cells = <1>;
 			#size-cells = <0>;
 			num-cs = <2>;
-			clocks = <&spi_clk>;
+			clocks = <&clk_cpu1 LS2010_CLK_CPU1_SPI2_SSI>,
+				 <&clk_cpu1 LS2010_CLK_CPU1_SPI2_AHB>;
+			clock-names = "spi", "pclk";
+			resets = <&rst_cpu1 LS2010_CPU1_RESET_SPI2>;
+			reset-names = "spi";
 			pinctrl-names = "default";
 			pinctrl-0 = <&spi2_default>;
 			status = "disabled";

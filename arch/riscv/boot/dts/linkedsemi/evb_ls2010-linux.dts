@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: (GPL-2.0 OR MIT)
 /* Copyright (c) 2026 Linkedsemi */
-/* LS2010 EVB Linux/OpenSBI device tree — Kernel only.
+/* LS2010 EVB Linux/OpenSBI device tree - Kernel only.
  * SoC hardware comes from ls2010-common.dtsi (all nodes disabled by default).
  * This file enables all functional nodes for the running kernel.
  */
@@ -14,8 +14,7 @@
 	model = "LinkedSemi LS2010 EVB";
 
 	chosen {
-		//bootargs = "earlycon console=ttyS0,115200 norandmaps no4lvl loglevel=8 ignore_loglevel dyndbg=\"file drivers/usb/host/xhci* +p; file drivers/usb/core/hub.c +p; file drivers/net/ethernet/stmicro/stmmac* +p;\"";
-		bootargs = "earlycon console=ttyS0,115200 norandmaps no4lvl loglevel=8 ignore_loglevel ";
+		bootargs = "earlycon console=ttyS0,115200 norandmaps no4lvl loglevel=8";
 		stdout-path = &uart12;
 	};
 };
@@ -37,24 +36,165 @@
 &spi2 { status = "okay"; };
 &rtc0 { status = "okay"; };
 &caseopen { status = "okay"; };
-&i2c0 { status = "okay"; };
-&i2c1 { status = "okay"; };
-&i2c2 { status = "okay"; };
-&i2c3 { status = "okay"; };
-&i2c4 { status = "okay"; };
-&i2c5 { status = "okay"; };
-&i2c6 { status = "okay"; };
-&i2c7 { status = "okay"; };
-&i2c8 { status = "okay"; };
-&i2c9 { status = "okay"; };
-&i2c10 { status = "okay"; };
-&i2c11 { status = "okay"; };
-&i2c12 { status = "okay"; };
-&i2c13 { status = "okay"; };
-&i2c14 { status = "okay"; };
-&i2c15 { status = "okay"; };
+&i2c0 {
+	status = "okay";
+	mctp-controller;
+	ipmb@10 {
+		compatible = "ipmb-dev";
+		reg = <0x10>;
+		i2c-protocol;
+		status = "disabled";
+	};
+
+	ipmi-ipmb@40 {
+		compatible = "ipmi-ipmb";
+		device_type = "ipmi";
+		reg = <0x40>;
+		bmcaddr = /bits/ 8 <0x20>;
+		retry-time = <250>;
+		max-retries = <1>;
+	};
+
+	mctp@30 {
+		compatible = "mctp-i2c-controller";
+		reg = <(0x30 | I2C_OWN_SLAVE_ADDRESS)>;
+		status = "disabled";
+	};
+	eeprom@50 {
+		compatible = "atmel,24c32";
+		reg = <0x50>;
+		pagesize = <32>;
+	};
+};
+&i2c1 {
+	status = "okay";
+	eeprom@50 {
+		compatible = "atmel,24c32";
+		reg = <0x50>;
+		pagesize = <32>;
+	};
+};
+&i2c2 {
+	status = "okay";
+	eeprom@50 {
+		compatible = "atmel,24c32";
+		reg = <0x50>;
+		pagesize = <32>;
+	};
+};
+&i2c3 {
+	status = "okay";
+	eeprom@50 {
+		compatible = "atmel,24c32";
+		reg = <0x50>;
+		pagesize = <32>;
+	};
+};
+&i2c4 {
+	status = "okay";
+	eeprom@50 {
+		compatible = "atmel,24c32";
+		reg = <0x50>;
+		pagesize = <32>;
+	};
+};
+&i2c5 {
+	status = "okay";
+	eeprom@50 {
+		compatible = "atmel,24c32";
+		reg = <0x50>;
+		pagesize = <32>;
+	};
+	pmbus@58 { compatible = "pmbus"; reg = <0x58>; };
+	pmbus@59 { compatible = "pmbus"; reg = <0x59>; };
+	pmbus@5a { compatible = "pmbus"; reg = <0x5a>; };
+	pmbus@5b { compatible = "pmbus"; reg = <0x5b>; };
+};
+&i2c6 {
+	status = "okay";
+	eeprom@50 {
+		compatible = "atmel,24c32";
+		reg = <0x50>;
+		pagesize = <32>;
+	};
+};
+&i2c7 {
+	status = "disabled";
+	eeprom@50 {
+		compatible = "atmel,24c32";
+		reg = <0x50>;
+		pagesize = <32>;
+	};
+};
+&i2c8 {
+	status = "okay";
+	eeprom@50 {
+		compatible = "atmel,24c32";
+		reg = <0x50>;
+		pagesize = <32>;
+	};
+};
+&i2c9 {
+	status = "okay";
+	eeprom@50 {
+		compatible = "atmel,24c32";
+		reg = <0x50>;
+		pagesize = <32>;
+	};
+	expander@20 {
+		compatible = "nxp,pca9554";
+		reg = <0x20>;
+		gpio-controller;
+		#gpio-cells = <2>;
+	};
+};
+&i2c10 {
+	status = "okay";
+	eeprom@50 {
+		compatible = "atmel,24c32";
+		reg = <0x50>;
+		pagesize = <32>;
+	};
+};
+&i2c11 {
+	status = "okay";
+	eeprom@50 {
+		compatible = "atmel,24c32";
+		reg = <0x50>;
+		pagesize = <32>;
+	};
+};
+&i2c12 {
+	status = "okay";
+	temperature-sensor@48 {
+		compatible = "nxp,p3t1750";
+		reg = <0x48>;
+	};
+};
+&i2c13 {
+	status = "okay";
+	temperature-sensor@48 {
+		compatible = "nxp,p3t1750";
+		reg = <0x48>;
+	};
+};
+&i2c14 {
+	status = "okay";
+	temperature-sensor@48 {
+		compatible = "nxp,p3t1750";
+		reg = <0x48>;
+	};
+};
+&i2c15 {
+	status = "okay";
+	temperature-sensor@48 {
+		compatible = "nxp,p3t1750";
+		reg = <0x48>;
+	};
+};
 &i3c0 {
 	status = "okay";
+	mctp-controller;
 	i3c-scl-hz = <12500000>;
 	i2c-scl-hz = <1000000>;
 	linkedsemi,sclh-ns = <100>;
@@ -62,12 +202,13 @@
 
 /* I3C0: L0/L1 (HVI3C, 3.3V) loopback target */
 &sgmii0 { status = "okay"; };
+&mac0 { status = "okay"; };
 // &xhci0 { status = "okay"; };
-// &emmc { status = "okay"; };
+&emmc { status = "okay"; };
 &adc0 { status = "okay"; };
 &adc1 { status = "okay"; };
 &adc2 { status = "okay"; };
 // &ls_mmbi { status = "okay"; };
 &peci0 { status = "okay"; };
 &trng0 { status = "okay"; };
-/* PECI1 not brought out to any physical ball — keep disabled */
+/* PECI1 is not brought out to any physical ball; keep disabled */
