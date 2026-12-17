@@ -104,8 +104,9 @@ static int ls2010_reset_resolve(struct ls2010_reset *rst, unsigned long id,
 {
 	if (rst->domain == &ls2010_pipe_reset_data &&
 	    id == LS2010_PIPE_RESET_AXI_TOP) {
-		if (!rst->base_top)
+		if (!rst->base_top) {
 			return -EINVAL;
+		}
 		reg->map = rst->base_top;
 		reg->off = 0xac;
 		reg->clr_off = 0xac;
@@ -115,8 +116,9 @@ static int ls2010_reset_resolve(struct ls2010_reset *rst, unsigned long id,
 	}
 	if (rst->domain == &ls2010_pipe_reset_data &&
 	    id == LS2010_PIPE_RESET_AHB_TOP) {
-		if (!rst->base_top)
+		if (!rst->base_top) {
 			return -EINVAL;
+		}
 		reg->map = rst->base_top;
 		reg->off = 0xbc;
 		reg->clr_off = 0xbc;
@@ -133,8 +135,9 @@ static int ls2010_reset_resolve(struct ls2010_reset *rst, unsigned long id,
 		reg->pair = true;
 		return 0;
 	}
-	if (id >= BITS_PER_TYPE(rst->rst_mask) || !(rst->rst_mask & BIT(id)))
+	if (id >= BITS_PER_TYPE(rst->rst_mask) || !(rst->rst_mask & BIT(id))) {
 		return -EINVAL;
+	}
 	reg->map = rst->base;
 	reg->off = rst->rst_off;
 	reg->clr_off = rst->rst_off;
@@ -151,8 +154,9 @@ static int ls2010_reset_assert(struct reset_controller_dev *rcdev, unsigned long
 	int ret;
 
 	ret = ls2010_reset_resolve(rst, id, &reg);
-	if (ret)
+	if (ret) {
 		return ret;
+	}
 
 	spin_lock_irqsave(rst->lock, flags);
 	if (reg.pair) {
@@ -172,8 +176,9 @@ static int ls2010_reset_deassert(struct reset_controller_dev *rcdev, unsigned lo
 	int ret;
 
 	ret = ls2010_reset_resolve(rst, id, &reg);
-	if (ret)
+	if (ret) {
 		return ret;
+	}
 
 	spin_lock_irqsave(rst->lock, flags);
 	if (reg.pair) {
@@ -193,12 +198,14 @@ static int ls2010_reset_status(struct reset_controller_dev *rcdev, unsigned long
 	int ret;
 
 	ret = ls2010_reset_resolve(rst, id, &reg);
-	if (ret)
+	if (ret) {
 		return ret;
+	}
 
 	ret = regmap_read(reg.map, reg.off, &val);
-	if (ret)
+	if (ret) {
 		return ret;
+	}
 	return !(val & reg.bit);
 }
 
@@ -221,50 +228,58 @@ static int ls2010_reset_probe(struct platform_device *pdev)
 	int ret;
 
 	domain = device_get_match_data(&pdev->dev);
-	if (!domain)
+	if (!domain) {
 		return -ENODEV;
+	}
 
 	rst = devm_kzalloc(&pdev->dev, sizeof(*rst), GFP_KERNEL);
-	if (!rst)
+	if (!rst) {
 		return -ENOMEM;
+	}
 	rst->domain = domain;
-	if (domain == &ls2010_cpu0_reset_data)
+	if (domain == &ls2010_cpu0_reset_data) {
 		sys_prop = "linkedsemi,cpu0-sys";
-	else if (domain == &ls2010_cpu1_reset_data)
+	} else if (domain == &ls2010_cpu1_reset_data) {
 		sys_prop = "linkedsemi,cpu1-sys";
-	else if (domain == &ls2010_ddr_reset_data)
+	} else if (domain == &ls2010_ddr_reset_data) {
 		sys_prop = "linkedsemi,ddr-sys";
-	else if (domain == &ls2010_periph_reset_data)
+	} else if (domain == &ls2010_periph_reset_data) {
 		sys_prop = "linkedsemi,periph-sys";
-	else
+	} else {
 		sys_prop = "linkedsemi,pipe-sys";
+	}
 
 	rst->base = syscon_regmap_lookup_by_phandle(pdev->dev.of_node, sys_prop);
-	if (IS_ERR(rst->base))
+	if (IS_ERR(rst->base)) {
 		return dev_err_probe(&pdev->dev, PTR_ERR(rst->base),
 				     "failed to look up %s regmap\n", sys_prop);
+	}
 	if (domain == &ls2010_pipe_reset_data) {
 		rst->base_top = syscon_regmap_lookup_by_phandle(pdev->dev.of_node,
 							       "linkedsemi,aggr-sys");
-		if (IS_ERR(rst->base_top))
+		if (IS_ERR(rst->base_top)) {
 			return dev_err_probe(&pdev->dev, PTR_ERR(rst->base_top),
 					     "failed to look up linkedsemi,aggr-sys regmap\n");
+		}
 	}
 
 	rst->clk = devm_clk_get_optional(&pdev->dev, "apb");
-	if (IS_ERR(rst->clk))
+	if (IS_ERR(rst->clk)) {
 		return dev_err_probe(&pdev->dev, PTR_ERR(rst->clk),
 				     "failed to get reset clock\n");
+	}
 	if (rst->clk) {
 		ret = clk_prepare_enable(rst->clk);
-		if (ret)
+		if (ret) {
 			return dev_err_probe(&pdev->dev, ret,
 					     "failed to enable reset clock\n");
+		}
 		ret = devm_add_action_or_reset(&pdev->dev,
 					       ls2010_reset_clk_disable,
 					       rst->clk);
-		if (ret)
+		if (ret) {
 			return ret;
+		}
 	}
 
 	rst->lock = linkedsemi_sysc_lock();

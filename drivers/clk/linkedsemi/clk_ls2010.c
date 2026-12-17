@@ -923,12 +923,14 @@ static int ls2010_gate_register(struct device *dev, const char *name,
 {
 	struct ls2010_gate_hw *gate;
 
-	if (!name || !parent_name || !parent_name[0] || !rmap)
+	if (!name || !parent_name || !parent_name[0] || !rmap) {
 		return -EINVAL;
+	}
 
 	gate = devm_kzalloc(dev, sizeof(*gate), GFP_KERNEL);
-	if (!gate)
+	if (!gate) {
 		return -ENOMEM;
+	}
 
 	gate->base = rmap->base ?: ctrl->base;
 	gate->lock = ctrl->lock;
@@ -968,8 +970,9 @@ static unsigned long ls2010_div_recalc_rate(struct clk_hw *hw,
 	val = (val >> div->shift) & GENMASK(div->width - 1, 0);
 	divider = val + 1;
 
-	if (WARN_ON(!divider))
+	if (WARN_ON(!divider)) {
 		return 0;
+	}
 
 	return parent_rate / divider;
 }
@@ -981,14 +984,17 @@ static long ls2010_div_round_rate(struct clk_hw *hw, unsigned long rate,
 	u32 max_div = BIT(div->width);
 	u32 target_div;
 
-	if (!*parent_rate)
+	if (!*parent_rate) {
 		return 0;
+	}
 
 	target_div = DIV_ROUND_UP(*parent_rate, rate);
-	if (target_div > max_div)
+	if (target_div > max_div) {
 		target_div = max_div;
-	if (target_div < 1)
+	}
+	if (target_div < 1) {
 		target_div = 1;
+	}
 
 	return *parent_rate / target_div;
 }
@@ -1001,14 +1007,17 @@ static int ls2010_div_set_rate(struct clk_hw *hw, unsigned long rate,
 	u32 max_div = BIT(div->width);
 	u32 target_div, val, reg;
 
-	if (!parent_rate || !rate)
+	if (!parent_rate || !rate) {
 		return -EINVAL;
+	}
 
 	target_div = DIV_ROUND_UP(parent_rate, rate);
-	if (target_div > max_div)
+	if (target_div > max_div) {
 		target_div = max_div;
-	if (target_div < 1)
+	}
+	if (target_div < 1) {
 		target_div = 1;
+	}
 
 	val = target_div - 1;
 
@@ -1037,12 +1046,14 @@ static int ls2010_div_register(struct device *dev, const char *name,
 {
 	struct ls2010_div_hw *div;
 
-	if (!name || !parent_name || !parent_name[0] || !rmap)
+	if (!name || !parent_name || !parent_name[0] || !rmap) {
 		return -EINVAL;
+	}
 
 	div = devm_kzalloc(dev, sizeof(*div), GFP_KERNEL);
-	if (!div)
+	if (!div) {
 		return -ENOMEM;
+	}
 
 	div->base = rmap->base ?: ctrl->base;
 	div->lock = ctrl->lock;
@@ -1086,8 +1097,9 @@ static u8 ls2010_mux_get_parent(struct clk_hw *hw)
 	val = (val >> mux->shift) & GENMASK(mux->width - 1, 0);
 
 	for (i = 0; i < mux->num_parents; i++) {
-		if (val == BIT(i))
+		if (val == BIT(i)) {
 			return i;
+		}
 	}
 
 	pr_warn_once("%s: invalid mux reg value 0x%x (expected one-hot), defaulting to parent 0\n",
@@ -1101,8 +1113,9 @@ static int ls2010_mux_set_parent(struct clk_hw *hw, u8 index)
 	unsigned long flags;
 	u32 reg;
 
-	if (WARN_ON_ONCE(index >= mux->num_parents))
+	if (WARN_ON_ONCE(index >= mux->num_parents)) {
 		return -EINVAL;
+	}
 
 	spin_lock_irqsave(mux->lock, flags);
 	reg = readl(mux->base + mux->mux_off);
@@ -1335,15 +1348,18 @@ static int ls2010_mux_register(struct device *dev, const char *name,
 	struct clk_init_data init;
 	int ret, i;
 
-	if (!name || !rmap || !parents || !num_parents || num_parents > 64)
+	if (!name || !rmap || !parents || !num_parents || num_parents > 64) {
 		return -EINVAL;
+	}
 	for (i = 0; i < num_parents; i++)
-		if (!parents[i] || !parents[i][0])
+		if (!parents[i] || !parents[i][0]) {
 			return -EINVAL;
+		}
 
 	mux = devm_kzalloc(dev, sizeof(*mux), GFP_KERNEL);
-	if (!mux)
+	if (!mux) {
 		return -ENOMEM;
+	}
 
 	mux->base = rmap->base ?: ctrl->base;
 	mux->lock = ctrl->lock;
@@ -1364,8 +1380,9 @@ static int ls2010_mux_register(struct device *dev, const char *name,
 
 	*hw_out = &mux->hw;
 	ret = devm_clk_hw_register(dev, *hw_out);
-	if (ret)
+	if (ret) {
 		return ret;
+	}
 
 
 	return 0;
@@ -1696,8 +1713,9 @@ static void ls2010_readback_show(struct seq_file *s,
 		const struct ls2010_clk_info *clk = &domain->clk_info[i];
 		const struct ls2010_clk_reg_map *r = &rmap[i];
 
-		if (clk->flags & LS2010_CLK_SKIP)
+		if (clk->flags & LS2010_CLK_SKIP) {
 			continue;
+		}
 
 		if (!r->mux_width && !r->div_width && !r->cg_off) {
 			seq_printf(s, "  %-24s %3u    -     -     -     -\n",
@@ -1707,12 +1725,13 @@ static void ls2010_readback_show(struct seq_file *s,
 
 		seq_printf(s, "  %-24s %3u  ", clk->name, clk->id);
 
-		if (r->mux_width)
+		if (r->mux_width) {
 			seq_printf(s, "0x%02x ",
 				   readl(base + r->mux_off) &
 				   ((1u << r->mux_width) - 1));
-		else
+		} else {
 			seq_puts(s, "    - ");
+		}
 
 		if (r->div_width) {
 			u32 dv = readl(base + r->div_off) &
@@ -1723,16 +1742,18 @@ static void ls2010_readback_show(struct seq_file *s,
 			seq_puts(s, "    - ");
 		}
 
-		if (r->cg_off)
+		if (r->cg_off) {
 			seq_printf(s, "0x%02x ",
 				   readl(base + r->cg_off) & 1u);
-		else
+		} else {
 			seq_puts(s, "    - ");
+		}
 
-		if (r->rst_bit >= 0)
+		if (r->rst_bit >= 0) {
 			seq_printf(s, "  %d  ", r->rst_bit);
-		else
+		} else {
 			seq_puts(s, "  -  ");
+		}
 
 		seq_puts(s, "\n");
 	}
@@ -2019,8 +2040,9 @@ static unsigned long ls2010_pll_calc_rate(u32 ctl0, u32 ctl1,
 	u32 fbdiv_int, fbdiv_fra, refdiv;
 	u64 vco;
 
-	if (ctl0 & BIT(0))
+	if (ctl0 & BIT(0)) {
 		return 0;
+	}
 
 	fbdiv_int = (ctl0 >> LS2010_PLL_CTL0_FBDIV_INT_SHIFT) &
 		    LS2010_PLL_CTL0_FBDIV_INT_MASK;
@@ -2028,8 +2050,9 @@ static unsigned long ls2010_pll_calc_rate(u32 ctl0, u32 ctl1,
 	refdiv = (ctl0 >> LS2010_PLL_CTL0_REFDIV_SHIFT) &
 		 LS2010_PLL_CTL0_REFDIV_MASK;
 
-	if (!refdiv)
+	if (!refdiv) {
 		return 0;
+	}
 
 	vco = 2ULL * fbdiv_int * ckref / refdiv;
 	vco += (2ULL * fbdiv_fra * ckref / refdiv) >> 24;
@@ -2065,8 +2088,9 @@ static int ls2010_pll_set_rate(struct clk_hw *hw, unsigned long rate,
 	refdiv = (ctl0 >> LS2010_PLL_CTL0_REFDIV_SHIFT) &
 		 LS2010_PLL_CTL0_REFDIV_MASK;
 
-	if (!refdiv)
+	if (!refdiv) {
 		return -EINVAL;
+	}
 
 	fbdiv_int = (u32)((rate * refdiv) / (2UL * pll->ckref));
 
@@ -2078,8 +2102,9 @@ static int ls2010_pll_set_rate(struct clk_hw *hw, unsigned long rate,
 
 	ret = readl_poll_timeout(pll->base + pll->ctl0_off, ctl0,
 				 ctl0 & LS2010_PLL_CTL0_LOCK, 100, 10000);
-	if (ret)
+	if (ret) {
 		return -ETIMEDOUT;
+	}
 
 	return 0;
 }
@@ -2112,8 +2137,9 @@ static void ls2010_store_aux_hw(struct clk_hw **hws,
 			break;
 		}
 	} else if (domain == &ls2010_periph_data) {
-		if (id == LS2010_CLK_PERIPH_ETH0_TX)
+		if (id == LS2010_CLK_PERIPH_ETH0_TX) {
 			hws[LS2010_CLK_PERIPH_ETH0_TX_MUX] = hw;
+		}
 	} else if (domain == &ls2010_pipe_data) {
 		switch (id) {
 		case 12:
@@ -2141,15 +2167,17 @@ static void ls2010_register_pll_outputs(struct device *dev,
 	};
 	unsigned int i;
 
-	if (!ana_base)
+	if (!ana_base) {
 		return;
+	}
 
 	for (i = 0; i < LS2010_NR_PLLS; i++) {
 		struct ls2010_pll_hw *pll;
 
 		pll = devm_kzalloc(dev, sizeof(*pll), GFP_KERNEL);
-		if (!pll)
+		if (!pll) {
 			continue;
+		}
 
 		pll->base = ana_base;
 		pll->ctl0_off = ls2010_pll_table[i].ctl0_off;
@@ -2158,8 +2186,9 @@ static void ls2010_register_pll_outputs(struct device *dev,
 		pll->hw.init = CLK_HW_INIT(vco_names[i], "clk_xtal_25m",
 					    &ls2010_pll_ops, 0);
 
-		if (devm_clk_hw_register(dev, &pll->hw))
+		if (devm_clk_hw_register(dev, &pll->hw)) {
 			dev_warn(dev, "failed to register %s\n", vco_names[i]);
+		}
 	}
 
 	for (i = 0; i < ARRAY_SIZE(ls2010_bpll_outputs); i++) {
@@ -2174,8 +2203,9 @@ static void ls2010_register_pll_outputs(struct device *dev,
 				 ls2010_bpll_outputs[i].name, PTR_ERR(hw));
 		} else {
 			if (!strcmp(ls2010_bpll_outputs[i].name,
-				    "clk_bpll_125m"))
+				    "clk_bpll_125m")) {
 				hws[LS2010_CLK_CPU0_BPLL_125M] = hw;
+			}
 		}
 	}
 
@@ -2196,8 +2226,9 @@ static void ls2010_register_pll_outputs(struct device *dev,
 					 PTR_ERR(hw));
 			} else {
 				if (!strcmp(ls2010_pll_rate_map[i].outputs[j].name,
-					    "clk_cpll_200m"))
+					    "clk_cpll_200m")) {
 					hws[LS2010_CLK_CPU0_CPLL_200M] = hw;
+				}
 			}
 		}
 	}
@@ -2250,19 +2281,22 @@ static int ls2010_domain_probe(struct platform_device *pdev)
 	int i, ret;
 
 	ctrl = devm_kzalloc(dev, sizeof(*ctrl), GFP_KERNEL);
-	if (!ctrl)
+	if (!ctrl) {
 		return -ENOMEM;
+	}
 	ctrl->dev = dev;
 	ctrl->lock = linkedsemi_sysc_lock();
 
 	domain = device_get_match_data(dev);
-	if (!domain)
+	if (!domain) {
 		return -ENODEV;
+	}
 	ctrl->domain = domain;
 
 	if (domain != &ls2010_cpu0_data &&
-	    !ls2010_cpu0_provider)
+	    !ls2010_cpu0_provider) {
 		return -EPROBE_DEFER;
+	}
 
 	if (domain == &ls2010_cpu0_data) {
 		ctrl->reg_map = ls2010_cpu0_reg_map;
@@ -2303,42 +2337,47 @@ static int ls2010_domain_probe(struct platform_device *pdev)
 
 	const char *sys_prop;
 
-	if (domain == &ls2010_cpu0_data)
+	if (domain == &ls2010_cpu0_data) {
 		sys_prop = "linkedsemi,cpu0-sys";
-	else if (domain == &ls2010_cpu1_data)
+	} else if (domain == &ls2010_cpu1_data) {
 		sys_prop = "linkedsemi,cpu1-sys";
-	else if (domain == &ls2010_ddr_data)
+	} else if (domain == &ls2010_ddr_data) {
 		sys_prop = "linkedsemi,ddr-sys";
-	else if (domain == &ls2010_periph_data)
+	} else if (domain == &ls2010_periph_data) {
 		sys_prop = "linkedsemi,periph-sys";
-	else
+	} else {
 		sys_prop = "linkedsemi,pipe-sys";
+	}
 	ctrl->base = ls2010_map_phandle(dev, sys_prop);
-	if (IS_ERR(ctrl->base))
+	if (IS_ERR(ctrl->base)) {
 		return PTR_ERR(ctrl->base);
+	}
 
 	ls2010_select_subgate_base(ctrl, pdev);
 
 	unsigned int num_cells = 0;
 
 	for (i = 0; i < domain->nr_clks; i++)
-		if (domain->clk_info[i].id + 1 > num_cells)
+		if (domain->clk_info[i].id + 1 > num_cells) {
 			num_cells = domain->clk_info[i].id + 1;
+		}
 
-	if (domain == &ls2010_cpu0_data)
+	if (domain == &ls2010_cpu0_data) {
 		num_cells = max_t(unsigned int, num_cells, LS2010_CLK_CPU0_BPLL_125M + 1);
-	else if (domain == &ls2010_cpu1_data)
+	} else if (domain == &ls2010_cpu1_data) {
 		num_cells = max_t(unsigned int, num_cells, LS2010_CLK_CPU1_SGETH0_RX_REF + 1);
-	else if (domain == &ls2010_periph_data)
+	} else if (domain == &ls2010_periph_data) {
 		num_cells = max_t(unsigned int, num_cells, LS2010_CLK_PERIPH_ETH0_TX_MUX + 1);
-	else if (domain == &ls2010_pipe_data)
+	} else if (domain == &ls2010_pipe_data) {
 		num_cells = max_t(unsigned int, num_cells, LS2010_CLK_PIPE_EMMC_PAD + 1);
+	}
 
 	clk_hw_data = devm_kzalloc(dev,
 				   struct_size(clk_hw_data, hws, num_cells),
 				   GFP_KERNEL);
-	if (!clk_hw_data)
+	if (!clk_hw_data) {
 		return -ENOMEM;
+	}
 	clk_hw_data->num = num_cells;
 	hws = clk_hw_data->hws;
 
@@ -2349,8 +2388,9 @@ static int ls2010_domain_probe(struct platform_device *pdev)
 							 "pad_emmc_sd_clk_i",
 							 NULL, 0,
 							 25 * HZ_PER_MHZ);
-		if (IS_ERR(pad_hw))
+		if (IS_ERR(pad_hw)) {
 			return PTR_ERR(pad_hw);
+		}
 		hws[LS2010_CLK_PIPE_EMMC_PAD] = pad_hw;
 	}
 
@@ -2360,22 +2400,25 @@ static int ls2010_domain_probe(struct platform_device *pdev)
 		fixed_hw = devm_clk_hw_register_fixed_rate(dev, "clk_ate_50m",
 							   NULL, 0,
 							   50 * HZ_PER_MHZ);
-		if (IS_ERR(fixed_hw))
+		if (IS_ERR(fixed_hw)) {
 			return PTR_ERR(fixed_hw);
+		}
 	}
 	if (domain == &ls2010_cpu1_data) {
 		fixed_hw = devm_clk_hw_register_fixed_rate(dev, "sgeth0_pipe_clk",
 							   NULL, 0,
 							   125 * HZ_PER_MHZ);
-		if (IS_ERR(fixed_hw))
+		if (IS_ERR(fixed_hw)) {
 			return PTR_ERR(fixed_hw);
+		}
 		hws[LS2010_CLK_CPU1_SGETH0_PIPE] = fixed_hw;
 
 		fixed_hw = devm_clk_hw_register_fixed_rate(dev, "sgeth0_rx_clk",
 							   NULL, 0,
 							   125 * HZ_PER_MHZ);
-		if (IS_ERR(fixed_hw))
+		if (IS_ERR(fixed_hw)) {
 			return PTR_ERR(fixed_hw);
+		}
 		hws[LS2010_CLK_CPU1_SGETH0_RX_REF] = fixed_hw;
 	}
 
@@ -2402,8 +2445,9 @@ static int ls2010_domain_probe(struct platform_device *pdev)
 			const struct ls2010_domain_common *dc =
 				&ls2010_all_common[d];
 
-			if (domain != dc->domain)
+			if (domain != dc->domain) {
 				continue;
+			}
 
 			for (b = 0; b < dc->nr_buses; b++) {
 				const struct ls2010_common_bus *bus =
@@ -2430,23 +2474,26 @@ static int ls2010_domain_probe(struct platform_device *pdev)
 							  bus->parents,
 							  bus->num_parents,
 							  &cur_hw);
-				if (ret)
+				if (ret) {
 					return ret;
+				}
 
 				snprintf(div_name, sizeof(div_name),
 					 "%s_div", bus->name);
 				ret = ls2010_div_register(dev, div_name,
 							  mux_name,
 							  &br, ctrl, &cur_hw);
-				if (ret)
+				if (ret) {
 					return ret;
+				}
 
 				ret = ls2010_gate_register(dev, bus->name,
 							   div_name,
 							   &br, ctrl, &cur_hw,
 							   true);
-				if (ret)
+				if (ret) {
 					return ret;
+				}
 
 				hws[bus->id] = cur_hw;
 			}
@@ -2463,10 +2510,12 @@ skip_common_bus:
 				clk->id, clk->name);
 			return -EINVAL;
 		}
-		if (hws[clk->id])
+		if (hws[clk->id]) {
 			continue;
-		if (clk->flags & LS2010_CLK_SKIP)
+		}
+		if (clk->flags & LS2010_CLK_SKIP) {
 			continue;
+		}
 
 		if (ctrl->reg_map && i >= ctrl->reg_map_count &&
 		    !(clk->flags & LS2010_CLK_SUBGATE) &&
@@ -2479,18 +2528,21 @@ skip_common_bus:
 		if (clk->flags & LS2010_CLK_SUBGATE) {
 			unsigned long subgate_flags = CLK_IGNORE_UNUSED;
 
-			if (clk->flags & LS2010_CLK_CRITICAL)
+			if (clk->flags & LS2010_CLK_CRITICAL) {
 				subgate_flags |= CLK_IS_CRITICAL;
+			}
 
-			if (!ctrl->subgate_base)
+			if (!ctrl->subgate_base) {
 				continue;
+			}
 			hws[clk->id] = devm_clk_hw_register_gate(
 				dev, clk->name, clk->parent_name,
 				subgate_flags,
 				ctrl->subgate_base + clk->gate_reg_offset,
 				clk->gate_bit_idx, 0, ctrl->lock);
-			if (IS_ERR(hws[clk->id]))
+			if (IS_ERR(hws[clk->id])) {
 				return PTR_ERR(hws[clk->id]);
+			}
 			continue;
 		}
 
@@ -2499,8 +2551,9 @@ skip_common_bus:
 				dev, clk->name, clk->parent_name, 0,
 				ctrl->base + clk->gate_reg_offset,
 				clk->gate_bit_idx, 0, ctrl->lock);
-			if (IS_ERR(hws[clk->id]))
+			if (IS_ERR(hws[clk->id])) {
 				return PTR_ERR(hws[clk->id]);
+			}
 			continue;
 		}
 
@@ -2528,8 +2581,9 @@ skip_common_bus:
 						  mux_parents[i],
 						  mux_num_parents[i],
 						  &cur_hw);
-			if (ret)
+			if (ret) {
 				return ret;
+			}
 			ls2010_store_aux_hw(hws, domain, clk->id, cur_hw);
 			mux_parent = mname;
 
@@ -2543,8 +2597,9 @@ skip_common_bus:
 							  mux_parent,
 							  &ctrl->reg_map[i],
 							  ctrl, &cur_hw);
-				if (ret)
+				if (ret) {
 					return ret;
+				}
 				mux_parent = div_name;
 			}
 
@@ -2557,8 +2612,9 @@ skip_common_bus:
 							   &ctrl->reg_map[i],
 							   ctrl, &gate_hw,
 							   false);
-				if (ret)
+				if (ret) {
 					return ret;
+				}
 				hws[clk->id] = gate_hw;
 			} else if (!has_div) {
 
@@ -2584,8 +2640,9 @@ skip_common_bus:
 			ret = ls2010_div_register(dev, dname, div_parent,
 						  &ctrl->reg_map[i],
 						  ctrl, &hws[clk->id]);
-			if (ret)
+			if (ret) {
 				return ret;
+			}
 
 			if (ctrl->reg_map[i].cg_off) {
 				struct clk_hw *gate_hw;
@@ -2595,8 +2652,9 @@ skip_common_bus:
 							   &ctrl->reg_map[i],
 							   ctrl, &gate_hw,
 							   false);
-				if (ret)
+				if (ret) {
 					return ret;
+				}
 				hws[clk->id] = gate_hw;
 			}
 		} else if (ctrl->reg_map && i < ctrl->reg_map_count &&
@@ -2607,20 +2665,23 @@ skip_common_bus:
 						   &ctrl->reg_map[i],
 						   ctrl, &hws[clk->id],
 						   false);
-			if (ret)
+			if (ret) {
 				return ret;
+			}
 		} else {
 			unsigned long rate = clk->fixed_rate;
 
 			if (domain == &ls2010_periph_data &&
 			    clk->id == LS2010_CLK_PERIPH_SYS0_APB &&
-			    ls2010_is_fpga_platform())
+			    ls2010_is_fpga_platform()) {
 				rate = LS2010_CLK_PERIPH_SYS0_APB_FPGA_RATE;
+			}
 
 			hws[clk->id] = devm_clk_hw_register_fixed_rate(
 				dev, clk->name, NULL, 0, rate);
-			if (IS_ERR(hws[clk->id]))
+			if (IS_ERR(hws[clk->id])) {
 				return PTR_ERR(hws[clk->id]);
+			}
 		}
 	}
 
@@ -2634,12 +2695,14 @@ skip_common_bus:
 					     "missing linkedsemi,ana-sys\n");
 		}
 	}
-	if (domain == &ls2010_cpu0_data)
+	if (domain == &ls2010_cpu0_data) {
 		ls2010_register_pll_outputs(dev, hws, ctrl->ana_base);
+	}
 
 	ret = devm_of_clk_add_hw_provider(dev, of_clk_hw_onecell_get, clk_hw_data);
-	if (ret)
+	if (ret) {
 		return ret;
+	}
 
 	if (domain == &ls2010_cpu0_data) {
 		ls2010_cpu0_provider = dev;
@@ -2649,9 +2712,10 @@ skip_common_bus:
 	debugfs_create_file(domain->name, 0444, ls2010_debugfs_dir, ctrl,
 			    &ls2010_clk_dump_fops);
 
-	if (domain == &ls2010_cpu0_data && ctrl->ana_base)
+	if (domain == &ls2010_cpu0_data && ctrl->ana_base) {
 		debugfs_create_file("pll", 0444, ls2010_debugfs_dir, ctrl,
 				    &ls2010_pll_debugfs_fops);
+	}
 
 	return 0;
 }
@@ -2674,8 +2738,9 @@ static void ls2010_domain_remove(struct platform_device *pdev)
 	if (domain == &ls2010_cpu0_data) {
 		debugfs_remove_recursive(ls2010_debugfs_dir);
 		ls2010_debugfs_dir = NULL;
-		if (ls2010_cpu0_provider == &pdev->dev)
+		if (ls2010_cpu0_provider == &pdev->dev) {
 			ls2010_cpu0_provider = NULL;
+		}
 	}
 }
 

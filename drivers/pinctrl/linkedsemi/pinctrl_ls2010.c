@@ -381,8 +381,9 @@ static const struct pinctrl_pin_desc ls_pins[LS_NUM_PINS] = {
 
 static const struct ls_pad_desc *ls_pad_lookup(unsigned int pin)
 {
-	if (pin >= LS_NUM_PINS)
+	if (pin >= LS_NUM_PINS) {
 		return NULL;
+	}
 	return &ls_pad_table[pin];
 }
 
@@ -2220,8 +2221,9 @@ static int ls_get_groups_count(struct pinctrl_dev *pctldev)
 static const char *ls_get_group_name(struct pinctrl_dev *pctldev,
 				     unsigned int selector)
 {
-	if (selector >= ARRAY_SIZE(ls_pingroups))
+	if (selector >= ARRAY_SIZE(ls_pingroups)) {
 		return NULL;
+	}
 	return ls_pingroups[selector]->name;
 }
 
@@ -2229,8 +2231,9 @@ static int ls_get_group_pins(struct pinctrl_dev *pctldev,
 			     unsigned int selector,
 			     const unsigned int **pins, unsigned int *npins)
 {
-	if (selector >= ARRAY_SIZE(ls_pingroups))
+	if (selector >= ARRAY_SIZE(ls_pingroups)) {
 		return -EINVAL;
+	}
 	*pins = ls_pingroups[selector]->pins;
 	*npins = ls_pingroups[selector]->npins;
 	return 0;
@@ -2242,8 +2245,9 @@ static const struct ls_pingroup *ls_find_uart_group(const char *name)
 
 	for (i = 0; i < ARRAY_SIZE(ls_pingroups); i++) {
 		if (ls_pingroups[i]->dir != LS_UART_DIR_NONE &&
-		    strcmp(ls_pingroups[i]->name, name) == 0)
+		    strcmp(ls_pingroups[i]->name, name) == 0) {
 			return ls_pingroups[i];
+		}
 	}
 	return NULL;
 }
@@ -2259,14 +2263,16 @@ static int ls_validate_uart_state(struct device *dev,
 
 	ngroups = of_property_read_string_array(state_np, "groups",
 						groups, ARRAY_SIZE(groups));
-	if (ngroups <= 0)
+	if (ngroups <= 0) {
 		return 0;
+	}
 
 	for (i = 0; i < ngroups; i++) {
 		const struct ls_pingroup *grp = ls_find_uart_group(groups[i]);
 
-		if (!grp)
+		if (!grp) {
 			continue;
+		}
 
 		if (grp->dir == LS_UART_DIR_RX) {
 			if (seen_tx & BIT(grp->pad)) {
@@ -2298,8 +2304,9 @@ static int ls_pinctrl_dt_node_to_map(struct pinctrl_dev *pctldev,
 	int ret;
 
 	ret = ls_validate_uart_state(priv->dev, np_config);
-	if (ret)
+	if (ret) {
 		return ret;
+	}
 
 	return pinconf_generic_dt_node_to_map_all(pctldev, np_config,
 						  map, num_maps);
@@ -2321,8 +2328,9 @@ static int ls_get_functions_count(struct pinctrl_dev *pctldev)
 static const char *ls_get_function_name(struct pinctrl_dev *pctldev,
 					unsigned int selector)
 {
-	if (selector >= ARRAY_SIZE(ls_functions))
+	if (selector >= ARRAY_SIZE(ls_functions)) {
 		return NULL;
+	}
 	return ls_functions[selector].name;
 }
 
@@ -2331,8 +2339,9 @@ static int ls_get_function_groups(struct pinctrl_dev *pctldev,
 				  const char * const **groups,
 				  unsigned int *num_groups)
 {
-	if (selector >= ARRAY_SIZE(ls_functions))
+	if (selector >= ARRAY_SIZE(ls_functions)) {
 		return -EINVAL;
+	}
 	*groups = ls_functions[selector].groups;
 	*num_groups = ls_functions[selector].ngroups;
 	return 0;
@@ -2347,9 +2356,10 @@ static void ls_uart_field_write(struct ls_pinctrl *priv, u32 reg, u8 shift,
 
 	spin_lock_irqsave(priv->lock, flags);
 	val = readl(priv->base + reg);
-	if ((val & mask) != ((u32)value << shift))
+	if ((val & mask) != ((u32)value << shift)) {
 		writel((val & ~mask) | ((u32)value << shift),
 		       priv->base + reg);
+	}
 	spin_unlock_irqrestore(priv->lock, flags);
 }
 
@@ -2359,21 +2369,24 @@ static int ls_apply_pin_mux(struct ls_pinctrl *priv,
 	unsigned long flags;
 	int n;
 
-	if (pd->func < 1 || pd->func > 5)
+	if (pd->func < 1 || pd->func > 5) {
 		return -EINVAL;
+	}
 
-	if (pd->reg_idx == 8)
+	if (pd->reg_idx == 8) {
 		return -EINVAL;
+	}
 
 	spin_lock_irqsave(priv->lock, flags);
 	for (n = 1; n <= 5; n++) {
 		u32 off = LS_FUNC_REG(n, pd->reg_idx);
 		u32 val = readl(priv->base + off);
 
-		if (n == pd->func)
+		if (n == pd->func) {
 			val |= BIT(pd->bit);
-		else
+		} else {
 			val &= ~BIT(pd->bit);
+		}
 		writel(val, priv->base + off);
 	}
 	spin_unlock_irqrestore(priv->lock, flags);
@@ -2405,8 +2418,9 @@ static void ls_console_probe(struct ls_pinctrl *priv)
 	priv->ptx = 0;
 	for (pad = 0; pad < ARRAY_SIZE(ls_uart_pad_pins); pad++)
 		if (ls_uart_field_read(priv, LS_UART_TX_BASE, pad) ==
-		    LS_UART_CONSOLE_IP)
+		    LS_UART_CONSOLE_IP) {
 			priv->ptx |= BIT(pad);
+		}
 }
 
 
@@ -2421,10 +2435,12 @@ static int ls_set_mux(struct pinctrl_dev *pctldev,
 	unsigned int i;
 	bool owned;
 
-	if (function_selector >= ARRAY_SIZE(ls_functions))
+	if (function_selector >= ARRAY_SIZE(ls_functions)) {
 		return -EINVAL;
-	if (group_selector >= ARRAY_SIZE(ls_pingroups))
+	}
+	if (group_selector >= ARRAY_SIZE(ls_pingroups)) {
 		return -EINVAL;
+	}
 	fn = &ls_functions[function_selector];
 	grp = ls_pingroups[group_selector];
 
@@ -2434,19 +2450,23 @@ static int ls_set_mux(struct pinctrl_dev *pctldev,
 			owned = true;
 			break;
 		}
-	if (!owned)
+	if (!owned) {
 		return -EINVAL;
+	}
 
 
 	if (fn->ip >= 0) {
 
-		if (fn->ip == LS_UART_CONSOLE_IP)
+		if (fn->ip == LS_UART_CONSOLE_IP) {
 			return -EPERM;
+		}
 		if (grp->dir == LS_UART_DIR_RX && priv->prx_valid &&
-		    grp->pad == priv->prx)
+		    grp->pad == priv->prx) {
 			return -EPERM;
-		if (grp->dir == LS_UART_DIR_TX && (priv->ptx & BIT(grp->pad)))
+		}
+		if (grp->dir == LS_UART_DIR_TX && (priv->ptx & BIT(grp->pad))) {
 			return -EPERM;
+		}
 
 		if (grp->dir == LS_UART_DIR_RX) {
 			unsigned int j;
@@ -2507,8 +2527,9 @@ static int ls_set_mux(struct pinctrl_dev *pctldev,
 		int rc;
 
 		rc = ls_apply_pin_mux(priv, pd);
-		if (rc)
+		if (rc) {
 			return rc;
+		}
 
 		spin_lock_irqsave(priv->lock, flags);
 		if (pd->ie_reg) {
@@ -2538,10 +2559,11 @@ static int ls_set_mux(struct pinctrl_dev *pctldev,
 
 		spin_lock_irqsave(priv->lock, flags);
 		val = readl(priv->base + reg);
-		if (grp->i2c_mux_val)
+		if (grp->i2c_mux_val) {
 			val |= BIT(grp->i2c_mux_bit);
-		else
+		} else {
 			val &= ~BIT(grp->i2c_mux_bit);
+		}
 		writel(val, priv->base + reg);
 		spin_unlock_irqrestore(priv->lock, flags);
 	}
@@ -2592,12 +2614,14 @@ static int ls_pin_request(struct pinctrl_dev *pctldev, unsigned int offset)
 	unsigned long flags;
 	int ret = 0;
 
-	if (offset >= LS_NUM_PINS)
+	if (offset >= LS_NUM_PINS) {
 		return -EINVAL;
+	}
 
 	spin_lock_irqsave(&priv->pin_lock, flags);
-	if (test_and_set_bit(offset, priv->pin_owned))
+	if (test_and_set_bit(offset, priv->pin_owned)) {
 		ret = -EBUSY;
+	}
 	spin_unlock_irqrestore(&priv->pin_lock, flags);
 
 	return ret;
@@ -2608,8 +2632,9 @@ static int ls_pin_free(struct pinctrl_dev *pctldev, unsigned int offset)
 	struct ls_pinctrl *priv = pinctrl_dev_get_drvdata(pctldev);
 	unsigned long flags;
 
-	if (offset >= LS_NUM_PINS)
+	if (offset >= LS_NUM_PINS) {
 		return -EINVAL;
+	}
 
 	spin_lock_irqsave(&priv->pin_lock, flags);
 	clear_bit(offset, priv->pin_owned);
@@ -2629,8 +2654,9 @@ static int ls_gpio_request_enable(struct pinctrl_dev *pctldev,
 	int n;
 
 	pad = ls_pad_lookup(pin);
-	if (!pad)
+	if (!pad) {
 		return -EINVAL;
+	}
 
 	spin_lock_irqsave(&priv->pin_lock, flags);
 	if (test_and_set_bit(pin, priv->pin_owned)) {
@@ -2639,8 +2665,9 @@ static int ls_gpio_request_enable(struct pinctrl_dev *pctldev,
 	}
 	spin_unlock_irqrestore(&priv->pin_lock, flags);
 
-	if (pad->pad_group == 8)
+	if (pad->pad_group == 8) {
 		return 0;
+	}
 
 	spin_lock_irqsave(priv->lock, flags);
 	for (n = 1; n <= 5; n++) {
@@ -2686,8 +2713,9 @@ static int ls_pinconf_set_one(struct ls_pinctrl *priv, struct device *dev,
 	u32 val;
 
 	pad = ls_pad_lookup(pin);
-	if (!pad)
+	if (!pad) {
 		return -ENOTSUPP;
+	}
 
 	switch (param) {
 	case PIN_CONFIG_BIAS_DISABLE:
@@ -2729,10 +2757,11 @@ static int ls_pinconf_set_one(struct ls_pinctrl *priv, struct device *dev,
 		for (b = 0; b < width; b++) {
 			reg = priv->base + LS_DS_REG(b, pad->pad_group);
 			val = readl(reg);
-			if (arg & BIT(b))
+			if (arg & BIT(b)) {
 				val |= BIT(pad->bit);
-			else
+			} else {
 				val &= ~BIT(pad->bit);
+			}
 			writel(val, reg);
 		}
 		break;
@@ -2740,41 +2769,48 @@ static int ls_pinconf_set_one(struct ls_pinctrl *priv, struct device *dev,
 	case PIN_CONFIG_INPUT_ENABLE:
 		reg = priv->base + LS_PAD_REG(0x134, pad->pad_group);
 		val = readl(reg);
-		if (arg)
+		if (arg) {
 			writel(val | BIT(pad->bit), reg);
-		else
+		} else {
 			writel(val & ~BIT(pad->bit), reg);
+		}
 		break;
 	case PIN_CONFIG_DRIVE_OPEN_DRAIN:
-		if (pad->pad_type != LS_PAD_IO10)
+		if (pad->pad_type != LS_PAD_IO10) {
 			return -ENOTSUPP;
+		}
 		reg = priv->base + LS_PAD_REG(0x17c, pad->pad_group);
 		val = readl(reg);
-		if (arg)
+		if (arg) {
 			writel(val | BIT(pad->bit), reg);
-		else
+		} else {
 			writel(val & ~BIT(pad->bit), reg);
+		}
 		break;
 	case PIN_CONFIG_INPUT_SCHMITT:
 	case PIN_CONFIG_INPUT_SCHMITT_ENABLE:
-		if (pad->pad_type == LS_PAD_IO10)
+		if (pad->pad_type == LS_PAD_IO10) {
 			return -ENOTSUPP;
+		}
 		reg = priv->base + LS_PAD_REG(0x280, pad->pad_group);
 		val = readl(reg);
-		if (arg)
+		if (arg) {
 			writel(val | BIT(pad->bit), reg);
-		else
+		} else {
 			writel(val & ~BIT(pad->bit), reg);
+		}
 		break;
 	case PIN_CONFIG_SLEW_RATE:
-		if (pad->pad_type != LS_PAD_EMMC)
+		if (pad->pad_type != LS_PAD_EMMC) {
 			return -ENOTSUPP;
+		}
 		reg = priv->base + LS_PAD_REG(0x2a4, pad->pad_group);
 		val = readl(reg);
-		if (arg)
+		if (arg) {
 			writel(val | BIT(pad->bit), reg);
-		else
+		} else {
 			writel(val & ~BIT(pad->bit), reg);
+		}
 		break;
 	default:
 		return -ENOTSUPP;
@@ -2792,8 +2828,9 @@ static int ls_pinconf_get(struct pinctrl_dev *pctldev, unsigned int pin,
 	u32 arg = 0, val;
 
 	pad = ls_pad_lookup(pin);
-	if (!pad)
+	if (!pad) {
 		return -ENOTSUPP;
+	}
 
 	switch (param) {
 	case PIN_CONFIG_BIAS_DISABLE:
@@ -2807,12 +2844,13 @@ static int ls_pinconf_get(struct pinctrl_dev *pctldev, unsigned int pin,
 				  LS_PAD_REG(0x1cc, pad->pad_group))
 			    & BIT(pad->bit));
 
-		if (param == PIN_CONFIG_BIAS_DISABLE)
+		if (param == PIN_CONFIG_BIAS_DISABLE) {
 			arg = (!pu && !pd_val) ? 1 : 0;
-		else if (param == PIN_CONFIG_BIAS_PULL_UP)
+		} else if (param == PIN_CONFIG_BIAS_PULL_UP) {
 			arg = pu ? 1 : 0;
-		else
+		} else {
 			arg = pd_val ? 1 : 0;
+		}
 		break;
 	}
 	case PIN_CONFIG_DRIVE_STRENGTH: {
@@ -2823,8 +2861,9 @@ static int ls_pinconf_get(struct pinctrl_dev *pctldev, unsigned int pin,
 		for (b = 0; b < width; b++) {
 			val = readl(priv->base +
 				    LS_DS_REG(b, pad->pad_group));
-			if (val & BIT(pad->bit))
+			if (val & BIT(pad->bit)) {
 				arg |= BIT(b);
+			}
 		}
 		break;
 	}
@@ -2834,23 +2873,26 @@ static int ls_pinconf_get(struct pinctrl_dev *pctldev, unsigned int pin,
 		arg = (val & BIT(pad->bit)) ? 1 : 0;
 		break;
 	case PIN_CONFIG_DRIVE_OPEN_DRAIN:
-		if (pad->pad_type != LS_PAD_IO10)
+		if (pad->pad_type != LS_PAD_IO10) {
 			return -ENOTSUPP;
+		}
 		val = readl(priv->base +
 			    LS_PAD_REG(0x17c, pad->pad_group));
 		arg = (val & BIT(pad->bit)) ? 1 : 0;
 		break;
 	case PIN_CONFIG_INPUT_SCHMITT:
 	case PIN_CONFIG_INPUT_SCHMITT_ENABLE:
-		if (pad->pad_type == LS_PAD_IO10)
+		if (pad->pad_type == LS_PAD_IO10) {
 			return -ENOTSUPP;
+		}
 		val = readl(priv->base +
 			    LS_PAD_REG(0x280, pad->pad_group));
 		arg = (val & BIT(pad->bit)) ? 1 : 0;
 		break;
 	case PIN_CONFIG_SLEW_RATE:
-		if (pad->pad_type != LS_PAD_EMMC)
+		if (pad->pad_type != LS_PAD_EMMC) {
 			return -ENOTSUPP;
+		}
 		val = readl(priv->base +
 			    LS_PAD_REG(0x2a4, pad->pad_group));
 		arg = (val & BIT(pad->bit)) ? 1 : 0;
@@ -2875,8 +2917,9 @@ static int ls_pinconf_set(struct pinctrl_dev *pctldev, unsigned int pin,
 	spin_lock_irqsave(priv->lock, flags);
 	for (i = 0; i < num_configs; i++) {
 		rc = ls_pinconf_set_one(priv, dev, pin, configs[i]);
-		if (rc)
+		if (rc) {
 			break;
+		}
 	}
 	spin_unlock_irqrestore(priv->lock, flags);
 	return rc;
@@ -2891,15 +2934,17 @@ static int ls_pinconf_group_set(struct pinctrl_dev *pctldev,
 	unsigned int i;
 	int rc;
 
-	if (selector >= ARRAY_SIZE(ls_pingroups))
+	if (selector >= ARRAY_SIZE(ls_pingroups)) {
 		return -EINVAL;
+	}
 	grp = ls_pingroups[selector];
 
 	for (i = 0; i < grp->npins; i++) {
 		rc = ls_pinconf_set(pctldev, grp->pins[i], configs,
 				    num_configs);
-		if (rc)
+		if (rc) {
 			return rc;
+		}
 	}
 	return 0;
 }
@@ -2908,10 +2953,12 @@ static int ls_pinconf_group_get(struct pinctrl_dev *pctldev,
 				unsigned int selector,
 				unsigned long *config)
 {
-	if (selector >= ARRAY_SIZE(ls_pingroups))
+	if (selector >= ARRAY_SIZE(ls_pingroups)) {
 		return -EINVAL;
-	if (!ls_pingroups[selector]->npins)
+	}
+	if (!ls_pingroups[selector]->npins) {
 		return -ENOTSUPP;
+	}
 	return ls_pinconf_get(pctldev, ls_pingroups[selector]->pins[0],
 			      config);
 }
@@ -2943,8 +2990,9 @@ static void ls_pinconf_dbg_show(struct pinctrl_dev *pctldev,
 		func[i] = readl(priv->base + LS_FUNC_REG(i + 1, pad->pad_group)) &
 			  BIT(pad->bit) ? i + 1 : 0;
 	for (i = 0; i < 5; i++)
-		if (func[i])
+		if (func[i]) {
 			seq_printf(s, " %u", func[i]);
+		}
 	seq_puts(s, "\n");
 }
 
@@ -2975,8 +3023,9 @@ static int ls_pinctrl_probe(struct platform_device *pdev)
 	int ret;
 
 	priv = devm_kzalloc(dev, sizeof(*priv), GFP_KERNEL);
-	if (!priv)
+	if (!priv) {
 		return -ENOMEM;
+	}
 	priv->dev = dev;
 	spin_lock_init(&priv->pin_lock);
 	priv->lock = linkedsemi_sysc_lock();
@@ -2986,27 +3035,31 @@ static int ls_pinctrl_probe(struct platform_device *pdev)
 		struct resource *res = platform_get_resource(pdev,
 							 IORESOURCE_MEM, 0);
 
-		if (!res)
+		if (!res) {
 			return dev_err_probe(dev, -ENXIO,
 					     "no pin_mux memory resource\n");
+		}
 		priv->base = linkedsemi_sysc_map_resource(dev, res);
 	}
-	if (IS_ERR(priv->base))
+	if (IS_ERR(priv->base)) {
 		return dev_err_probe(dev, PTR_ERR(priv->base),
 				     "failed to map pin_mux registers\n");
+	}
 
 	platform_set_drvdata(pdev, priv);
 
 	ret = devm_pinctrl_register_and_init(dev, &ls_pinctrl_desc, priv,
 					     &pctl);
-	if (ret)
+	if (ret) {
 		return dev_err_probe(dev, ret, "failed to register pinctrl\n");
+	}
 
 	ls_console_probe(priv);
 
 	ret = pinctrl_enable(pctl);
-	if (ret)
+	if (ret) {
 		return dev_err_probe(dev, ret, "failed to enable pinctrl\n");
+	}
 
 	return 0;
 }

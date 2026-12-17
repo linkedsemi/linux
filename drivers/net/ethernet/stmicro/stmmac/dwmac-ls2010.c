@@ -130,8 +130,9 @@ static int ls2010_prepare_clk(struct ls2010_dwmac *dwmac, struct clk *clk)
 {
 	int ret;
 
-	if (!clk)
+	if (!clk) {
 		return 0;
+	}
 
 	ret = clk_prepare_enable(clk);
 	if (ret) {
@@ -147,12 +148,14 @@ static int ls2010_deassert_reset(struct ls2010_dwmac *dwmac,
 {
 	int ret;
 
-	if (!rst)
+	if (!rst) {
 		return 0;
+	}
 
 	ret = reset_control_deassert(rst);
-	if (ret)
+	if (ret) {
 		dev_err(dwmac->dev, "failed to deassert reset: %d\n", ret);
+	}
 
 	return ret;
 }
@@ -167,14 +170,16 @@ static int ls2010_deassert_resets(struct ls2010_dwmac *dwmac)
 
 	for (i = 0; i < ARRAY_SIZE(resets); i++) {
 		ret = ls2010_deassert_reset(dwmac, resets[i]);
-		if (!ret)
+		if (!ret) {
 			continue;
+		}
 		for (j = 0; j < i; j++) {
 			int aerr = resets[j] ? reset_control_assert(resets[j]) : 0;
 
-			if (aerr)
+			if (aerr) {
 				dev_err(dwmac->dev,
 					"failed to roll back reset: %d\n", aerr);
+			}
 		}
 		return ret;
 	}
@@ -190,11 +195,13 @@ static void ls2010_assert_resets(struct ls2010_dwmac *dwmac)
 	int i, ret;
 
 	for (i = 0; i < ARRAY_SIZE(resets); i++) {
-		if (!resets[i])
+		if (!resets[i]) {
 			continue;
+		}
 		ret = reset_control_assert(resets[i]);
-		if (ret)
+		if (ret) {
 			dev_err(dwmac->dev, "failed to assert reset: %d\n", ret);
+		}
 	}
 }
 
@@ -207,45 +214,52 @@ static int ls2010_rgmii_regmap_init(struct ls2010_dwmac *dwmac)
 				 LS2010_PERIPH_SYS_CRG_AXI_TOP_RST,
 				 BIT(LS2010_PERIPH_SYS_ETH0_AXI_TOP_BIT),
 				 BIT(LS2010_PERIPH_SYS_ETH0_AXI_TOP_BIT));
-	if (ret)
+	if (ret) {
 		return ret;
+	}
 
 	ret = regmap_update_bits(dwmac->periph_sys,
 				 LS2010_PERIPH_SYS_CRG_AHB_TOP_RST,
 				 BIT(LS2010_PERIPH_SYS_ETH0_AHB_TOP_BIT),
 				 BIT(LS2010_PERIPH_SYS_ETH0_AHB_TOP_BIT));
-	if (ret)
+	if (ret) {
 		return ret;
+	}
 
 	val = BIT(LS2010_CPU1_SYS_ETH0_AXI_GATE);
 	ret = regmap_update_bits(dwmac->cpu1_sys,
 				 LS2010_CPU1_SYS_PERIPH_SYS_CFG_REG1, val, val);
-	if (ret)
+	if (ret) {
 		return ret;
+	}
 
 	val = BIT(LS2010_CPU1_SYS_ETH0_AHB_GATE);
 	ret = regmap_update_bits(dwmac->cpu1_sys,
 				 LS2010_CPU1_SYS_PERIPH_SYS_CFG_REG4, val, val);
-	if (ret)
+	if (ret) {
 		return ret;
+	}
 
 	val = LS2010_CPU1_SYS_DDR_AXI_DMC_GATE |
 	      LS2010_CPU1_SYS_DDR_AXI_SRAM_GATE;
 	ret = regmap_update_bits(dwmac->cpu1_sys,
 				 LS2010_CPU1_SYS_DDR_SYS_CFG_REG2, val, val);
-	if (ret)
+	if (ret) {
 		return ret;
+	}
 
 	ret = regmap_write(dwmac->periph_sys,
 			   LS2010_PERIPH_SYS_CLK_ETH0_RX_SW,
 			   LS2010_RGMII_RX_SRC_PAD);
-	if (ret)
+	if (ret) {
 		return ret;
+	}
 
 	ret = regmap_write(dwmac->periph_sys,
 			   LS2010_PERIPH_SYS_CLK_ETH0_RX_DIV, 0);
-	if (ret)
+	if (ret) {
 		return ret;
+	}
 
 	return regmap_write(dwmac->periph_sys,
 			    LS2010_PERIPH_SYS_CLK_ETH0_RMII_CG, 1);
@@ -261,22 +275,26 @@ static int ls2010_rgmii_set_speed(struct ls2010_dwmac *dwmac,
 	ret = regmap_write(dwmac->periph_sys,
 			   LS2010_PERIPH_SYS_SOFT_RST_N_CLR,
 			   LS2010_RGMII_SOFT_RST_CLEAR);
-	if (ret)
+	if (ret) {
 		return ret;
+	}
 
 	ret = clk_set_rate(tx_clk, rate);
-	if (ret)
+	if (ret) {
 		return ret;
+	}
 
 	ret = regmap_write(dwmac->periph_sys,
 			   LS2010_PERIPH_SYS_ETH_DLY_CTRL, dly);
-	if (ret)
+	if (ret) {
 		return ret;
+	}
 
 	ret = regmap_write(dwmac->periph_sys,
 			   LS2010_PERIPH_SYS_ETH0_CTRL, ctrl);
-	if (ret)
+	if (ret) {
 		return ret;
+	}
 
 	return regmap_write(dwmac->periph_sys,
 			    LS2010_PERIPH_SYS_SOFT_RST_N,
@@ -313,25 +331,29 @@ static int ls2010_sgmii_phy_release(struct ls2010_dwmac *dwmac)
 
 	ret = regmap_update_bits(dwmac->sysc_awo, LS2010_SYS_AWO_GPEYZ_AE,
 				 LS2010_SYS_AWO_PHY_ENABLE_AE, 0);
-	if (ret)
+	if (ret) {
 		return ret;
+	}
 
 	ret = regmap_update_bits(dwmac->sysc_awo, LS2010_SYS_AWO_GPJTAGMS_ODE,
 				 LS2010_SYS_AWO_PHY_ENABLE, 0);
-	if (ret)
+	if (ret) {
 		return ret;
+	}
 
 	ret = regmap_update_bits(dwmac->sysc_awo, LS2010_SYS_AWO_GPJTAGMS_O,
 				 LS2010_SYS_AWO_PHY_ENABLE,
 				 LS2010_SYS_AWO_PHY_ENABLE);
-	if (ret)
+	if (ret) {
 		return ret;
+	}
 
 	ret = regmap_update_bits(dwmac->sysc_awo, LS2010_SYS_AWO_GPJTAGMS_OE,
 				 LS2010_SYS_AWO_PHY_ENABLE,
 				 LS2010_SYS_AWO_PHY_ENABLE);
-	if (ret)
+	if (ret) {
 		return ret;
+	}
 
 	msleep(100);
 
@@ -347,39 +369,47 @@ static int ls2010_sgmii_serdes_init(struct ls2010_dwmac *dwmac)
 
 	ret = regmap_update_bits(dwmac->cpu1_sys,
 				 LS2010_CPU1_SYS_TOP_SYS_CFG_REG1, val, val);
-	if (ret)
+	if (ret) {
 		return ret;
+	}
 
 	ret = regmap_write(dwmac->ana_pipe, LS2010_SERDES_CTL0, 0);
-	if (ret)
+	if (ret) {
 		return ret;
+	}
 	ret = regmap_write(dwmac->ana_pipe, LS2010_SERDES_CTL1, 0);
-	if (ret)
+	if (ret) {
 		return ret;
+	}
 	ret = regmap_write(dwmac->pcie2_phy, LS2010_SERDES_PLL_DIV,
 			   LS2010_SERDES_PLL_DIV_VAL);
-	if (ret)
+	if (ret) {
 		return ret;
+	}
 	ret = regmap_write(dwmac->ana_pipe, LS2010_SERDES_CTL0,
 			   LS2010_SERDES_CTL0_VAL);
-	if (ret)
+	if (ret) {
 		return ret;
+	}
 	ret = regmap_write(dwmac->ana_pipe, LS2010_SERDES_CTL1,
 			   LS2010_SERDES_CTL1_VAL);
-	if (ret)
+	if (ret) {
 		return ret;
+	}
 	udelay(10);
 	ret = regmap_write(dwmac->ana_pipe, LS2010_SERDES_CTL0,
 			   LS2010_SERDES_CTL0_VAL | LS2010_SERDES_CTL0_RELEASE);
-	if (ret)
+	if (ret) {
 		return ret;
+	}
 	udelay(2500);
 
 	ret = regmap_read_poll_timeout(dwmac->ana_pipe, LS2010_SERDES_STATUS,
 				       status, status & LS2010_SERDES_PLL_LOCK,
 				       100, 20000);
-	if (ret)
+	if (ret) {
 		return ret;
+	}
 
 	return 0;
 }
@@ -392,20 +422,23 @@ static int ls2010_sgmii_clock_init(struct ls2010_dwmac *dwmac)
 	val = BIT(LS2010_CPU0_SYS_SGETH0_AHB_GATE);
 	ret = regmap_update_bits(dwmac->cpu0_sys, LS2010_CPU0_SYS_CFG_REG1,
 				 val, val);
-	if (ret)
+	if (ret) {
 		return ret;
+	}
 
 	val = BIT(LS2010_CPU0_SYS_SGETH0_AXI_GATE);
 	ret = regmap_update_bits(dwmac->cpu0_sys, LS2010_CPU0_SYS_CFG_REG2,
 				 val, val);
-	if (ret)
+	if (ret) {
 		return ret;
+	}
 
 	val = LS2010_CPU0_SYS_AHB_TOP_RST_BIT;
 	ret = regmap_update_bits(dwmac->cpu0_sys,
 				 LS2010_CPU0_SYS_AHB_TOP_RST, val, val);
-	if (ret)
+	if (ret) {
 		return ret;
+	}
 
 	val = LS2010_CPU0_SYS_PLL_CPU_TOP_RST_BIT;
 	return regmap_update_bits(dwmac->cpu0_sys,
@@ -450,23 +483,27 @@ static int ls2010_sgmii_set_speed(struct ls2010_dwmac *dwmac,
 	int ret;
 
 	ret = clk_set_rate(tx_clk, rate);
-	if (ret)
+	if (ret) {
 		return ret;
+	}
 
 	ret = clk_set_rate(dwmac->rx_clk, rate);
-	if (ret)
+	if (ret) {
 		return ret;
+	}
 
 	if (dwmac->tx125_clk) {
 		ret = clk_set_rate(dwmac->tx125_clk, LS2010_SPEED_125M);
-		if (ret)
+		if (ret) {
 			return ret;
+		}
 	}
 
 	if (dwmac->rx125_clk) {
 		ret = clk_set_rate(dwmac->rx125_clk, LS2010_SPEED_125M);
-		if (ret)
+		if (ret) {
 			return ret;
+		}
 	}
 
 	return 0;
@@ -497,24 +534,28 @@ static int ls2010_dwmac_init(struct platform_device *pdev, void *priv)
 
 	if (!dwmac->is_sgmii) {
 		ret = ls2010_rgmii_regmap_init(dwmac);
-		if (ret)
+		if (ret) {
 			return ret;
+		}
 
 		return ls2010_rgmii_set_speed_value(dwmac, dwmac->tx_clk,
 						    1000);
 	}
 
 	ret = ls2010_sgmii_phy_release(dwmac);
-	if (ret)
+	if (ret) {
 		return ret;
+	}
 
 	ret = ls2010_sgmii_serdes_init(dwmac);
-	if (ret)
+	if (ret) {
 		return ret;
+	}
 
 	ret = ls2010_sgmii_clock_init(dwmac);
-	if (ret)
+	if (ret) {
 		return ret;
+	}
 
 	return ls2010_sgmii_speed_value(dwmac, dwmac->tx_clk, 1000);
 }
@@ -525,13 +566,15 @@ static int ls2010_sgmii_mac_finish(struct net_device *ndev, void *priv,
 	struct ls2010_dwmac *dwmac = priv;
 	int ret;
 
-	if (!dwmac->is_sgmii)
+	if (!dwmac->is_sgmii) {
 		return 0;
+	}
 
 	if (dwmac->link_failed) {
 		ret = ls2010_deassert_resets(dwmac);
-		if (ret)
+		if (ret) {
 			return ret;
+		}
 		dwmac->link_failed = false;
 	}
 
@@ -555,13 +598,15 @@ static int ls2010_set_clk_tx_rate(void *bsp_priv, struct clk *clk_tx_i,
 		if (interface != PHY_INTERFACE_MODE_RGMII &&
 		    interface != PHY_INTERFACE_MODE_RGMII_ID &&
 		    interface != PHY_INTERFACE_MODE_RGMII_RXID &&
-		    interface != PHY_INTERFACE_MODE_RGMII_TXID)
+		    interface != PHY_INTERFACE_MODE_RGMII_TXID) {
 			return -EOPNOTSUPP;
+		}
 		return ls2010_rgmii_set_speed_value(dwmac, clk_tx_i, speed);
 	}
 
-	if (interface != PHY_INTERFACE_MODE_SGMII)
+	if (interface != PHY_INTERFACE_MODE_SGMII) {
 		return -EOPNOTSUPP;
+	}
 	return ls2010_sgmii_speed_value(dwmac, clk_tx_i, speed);
 }
 
@@ -574,19 +619,22 @@ static int ls2010_setup_mux(struct ls2010_dwmac *dwmac, const char *mux_name,
 	int ret;
 
 	mux = devm_clk_get(dwmac->dev, mux_name);
-	if (IS_ERR(mux))
+	if (IS_ERR(mux)) {
 		return dev_err_probe(dwmac->dev, PTR_ERR(mux),
 				     "failed to get mux clock %s\n", mux_name);
+	}
 
 	parent = devm_clk_get(dwmac->dev, parent_name);
-	if (IS_ERR(parent))
+	if (IS_ERR(parent)) {
 		return dev_err_probe(dwmac->dev, PTR_ERR(parent),
 				     "failed to get parent clock %s\n", parent_name);
+	}
 
 	ret = clk_set_parent(mux, parent);
-	if (ret)
+	if (ret) {
 		dev_err(dwmac->dev, "failed to set parent of %s to %s: %d\n",
 			mux_name, parent_name, ret);
+	}
 
 	return ret;
 }
@@ -599,18 +647,21 @@ static int ls2010_dwmac_probe(struct platform_device *pdev)
 	int ret;
 
 	ret = stmmac_get_platform_resources(pdev, &stmmac_res);
-	if (ret)
+	if (ret) {
 		return dev_err_probe(&pdev->dev, ret,
 				     "failed to get resources\n");
+	}
 
 	plat = devm_stmmac_probe_config_dt(pdev, stmmac_res.mac);
-	if (IS_ERR(plat))
+	if (IS_ERR(plat)) {
 		return dev_err_probe(&pdev->dev, PTR_ERR(plat),
 				     "dt configuration failed\n");
+	}
 
 	dwmac = devm_kzalloc(&pdev->dev, sizeof(*dwmac), GFP_KERNEL);
-	if (!dwmac)
+	if (!dwmac) {
 		return -ENOMEM;
+	}
 
 	dwmac->dev = &pdev->dev;
 	dwmac->mac = stmmac_res.addr;
@@ -621,158 +672,185 @@ static int ls2010_dwmac_probe(struct platform_device *pdev)
 		dwmac->cpu1_sys =
 			syscon_regmap_lookup_by_phandle(pdev->dev.of_node,
 							"linkedsemi,cpu1-sys");
-		if (IS_ERR(dwmac->cpu1_sys))
+		if (IS_ERR(dwmac->cpu1_sys)) {
 			return dev_err_probe(&pdev->dev,
 					     PTR_ERR(dwmac->cpu1_sys),
 					     "failed to get linkedsemi,cpu1-sys\n");
+		}
 
 		dwmac->cpu0_sys =
 			syscon_regmap_lookup_by_phandle(pdev->dev.of_node,
 							"linkedsemi,cpu0-sys");
-		if (IS_ERR(dwmac->cpu0_sys))
+		if (IS_ERR(dwmac->cpu0_sys)) {
 			return dev_err_probe(&pdev->dev,
 					     PTR_ERR(dwmac->cpu0_sys),
 					     "failed to get linkedsemi,cpu0-sys\n");
+		}
 
 		dwmac->ana_pipe =
 			syscon_regmap_lookup_by_phandle(pdev->dev.of_node,
 							"linkedsemi,ana-pipe-sys");
-		if (IS_ERR(dwmac->ana_pipe))
+		if (IS_ERR(dwmac->ana_pipe)) {
 			return dev_err_probe(&pdev->dev,
 					     PTR_ERR(dwmac->ana_pipe),
 					     "failed to get linkedsemi,ana-pipe-sys\n");
+		}
 
 		dwmac->pcie2_phy =
 			syscon_regmap_lookup_by_phandle(pdev->dev.of_node,
 							"linkedsemi,pcie2-phy-sys");
-		if (IS_ERR(dwmac->pcie2_phy))
+		if (IS_ERR(dwmac->pcie2_phy)) {
 			return dev_err_probe(&pdev->dev,
 					     PTR_ERR(dwmac->pcie2_phy),
 					     "failed to get linkedsemi,pcie2-phy-sys\n");
+		}
 
 		dwmac->sysc_awo =
 			syscon_regmap_lookup_by_phandle(pdev->dev.of_node,
 							"linkedsemi,awo-sys");
-		if (IS_ERR(dwmac->sysc_awo))
+		if (IS_ERR(dwmac->sysc_awo)) {
 			return dev_err_probe(&pdev->dev,
 					     PTR_ERR(dwmac->sysc_awo),
 					     "failed to get linkedsemi,awo-sys\n");
+		}
 	} else {
 		dwmac->periph_sys =
 			syscon_regmap_lookup_by_phandle(pdev->dev.of_node,
 							"linkedsemi,periph-sys");
-		if (IS_ERR(dwmac->periph_sys))
+		if (IS_ERR(dwmac->periph_sys)) {
 			return dev_err_probe(&pdev->dev,
 					     PTR_ERR(dwmac->periph_sys),
 					     "failed to get linkedsemi,periph-sys\n");
+		}
 
 		dwmac->cpu1_sys =
 			syscon_regmap_lookup_by_phandle(pdev->dev.of_node,
 							"linkedsemi,cpu1-sys");
-		if (IS_ERR(dwmac->cpu1_sys))
+		if (IS_ERR(dwmac->cpu1_sys)) {
 			return dev_err_probe(&pdev->dev,
 					     PTR_ERR(dwmac->cpu1_sys),
 					     "failed to get linkedsemi,cpu1-sys\n");
+		}
 	}
 
 	dwmac->stmmac_clk = devm_clk_get(&pdev->dev, "stmmaceth");
-	if (IS_ERR(dwmac->stmmac_clk))
+	if (IS_ERR(dwmac->stmmac_clk)) {
 		return dev_err_probe(&pdev->dev, PTR_ERR(dwmac->stmmac_clk),
 				     "failed to get stmmaceth clock\n");
+	}
 
 	dwmac->pclk = devm_clk_get(&pdev->dev, "pclk");
-	if (IS_ERR(dwmac->pclk))
+	if (IS_ERR(dwmac->pclk)) {
 		return dev_err_probe(&pdev->dev, PTR_ERR(dwmac->pclk),
 				     "failed to get pclk clock\n");
+	}
 
 	dwmac->tx_clk = devm_clk_get(&pdev->dev, "tx");
-	if (IS_ERR(dwmac->tx_clk))
+	if (IS_ERR(dwmac->tx_clk)) {
 		return dev_err_probe(&pdev->dev, PTR_ERR(dwmac->tx_clk),
 				     "failed to get tx clock\n");
+	}
 
 	dwmac->rx_clk = devm_clk_get(&pdev->dev, "rx");
-	if (IS_ERR(dwmac->rx_clk))
+	if (IS_ERR(dwmac->rx_clk)) {
 		return dev_err_probe(&pdev->dev, PTR_ERR(dwmac->rx_clk),
 				     "failed to get rx clock\n");
+	}
 
 	dwmac->tx125_clk = devm_clk_get_optional(&pdev->dev, "tx125");
-	if (IS_ERR(dwmac->tx125_clk))
+	if (IS_ERR(dwmac->tx125_clk)) {
 		return dev_err_probe(&pdev->dev, PTR_ERR(dwmac->tx125_clk),
 				     "failed to get tx125 clock\n");
+	}
 
 	dwmac->rx125_clk = devm_clk_get_optional(&pdev->dev, "rx125");
-	if (IS_ERR(dwmac->rx125_clk))
+	if (IS_ERR(dwmac->rx125_clk)) {
 		return dev_err_probe(&pdev->dev, PTR_ERR(dwmac->rx125_clk),
 				     "failed to get rx125 clock\n");
+	}
 
 	dwmac->tx_rst = devm_reset_control_get_exclusive(&pdev->dev, "tx");
-	if (IS_ERR(dwmac->tx_rst))
+	if (IS_ERR(dwmac->tx_rst)) {
 		return dev_err_probe(&pdev->dev, PTR_ERR(dwmac->tx_rst),
 				     "failed to get tx reset\n");
+	}
 
 	dwmac->rx_rst = devm_reset_control_get_exclusive(&pdev->dev, "rx");
-	if (IS_ERR(dwmac->rx_rst))
+	if (IS_ERR(dwmac->rx_rst)) {
 		return dev_err_probe(&pdev->dev, PTR_ERR(dwmac->rx_rst),
 				     "failed to get rx reset\n");
+	}
 
 	dwmac->tx125_rst =
 		devm_reset_control_get_optional_exclusive(&pdev->dev, "tx125");
-	if (IS_ERR(dwmac->tx125_rst))
+	if (IS_ERR(dwmac->tx125_rst)) {
 		return dev_err_probe(&pdev->dev, PTR_ERR(dwmac->tx125_rst),
 				     "failed to get tx125 reset\n");
+	}
 
 	dwmac->rx125_rst =
 		devm_reset_control_get_optional_exclusive(&pdev->dev, "rx125");
-	if (IS_ERR(dwmac->rx125_rst))
+	if (IS_ERR(dwmac->rx125_rst)) {
 		return dev_err_probe(&pdev->dev, PTR_ERR(dwmac->rx125_rst),
 				     "failed to get rx125 reset\n");
+	}
 
 	if (!dwmac->is_sgmii) {
 		ret = ls2010_setup_mux(dwmac, "tx_mux", "bpll125");
-		if (ret)
+		if (ret) {
 			return dev_err_probe(&pdev->dev, ret,
 					     "failed to configure eth0 tx mux\n");
+		}
 	} else {
 		ret = ls2010_setup_mux(dwmac, "tx_mux", "pipe_ref");
-		if (ret)
+		if (ret) {
 			return dev_err_probe(&pdev->dev, ret,
 					     "failed to configure sgeth0 tx mux\n");
+		}
 
 		ret = ls2010_setup_mux(dwmac, "rx_mux", "rx_ref");
-		if (ret)
+		if (ret) {
 			return dev_err_probe(&pdev->dev, ret,
 					     "failed to configure sgeth0 rx mux\n");
+		}
 
 		ret = ls2010_setup_mux(dwmac, "tx125_mux", "pipe_ref");
-		if (ret)
+		if (ret) {
 			return dev_err_probe(&pdev->dev, ret,
 					     "failed to configure sgeth0 125 tx mux\n");
+		}
 
 		ret = ls2010_setup_mux(dwmac, "rx125_mux", "rx_ref");
-		if (ret)
+		if (ret) {
 			return dev_err_probe(&pdev->dev, ret,
 					     "failed to configure sgeth0 125 rx mux\n");
+		}
 	}
 
 	ret = ls2010_prepare_clk(dwmac, dwmac->tx_clk);
-	if (ret)
+	if (ret) {
 		return ret;
+	}
 
 	ret = ls2010_prepare_clk(dwmac, dwmac->rx_clk);
-	if (ret)
+	if (ret) {
 		return ret;
+	}
 
 	ret = ls2010_prepare_clk(dwmac, dwmac->tx125_clk);
-	if (ret)
+	if (ret) {
 		return ret;
+	}
 
 	ret = ls2010_prepare_clk(dwmac, dwmac->rx125_clk);
-	if (ret)
+	if (ret) {
 		return ret;
+	}
 
 	ret = ls2010_deassert_resets(dwmac);
-	if (ret)
+	if (ret) {
 		return ret;
+	}
 
 	plat->bsp_priv = dwmac;
 	plat->stmmac_clk = dwmac->stmmac_clk;

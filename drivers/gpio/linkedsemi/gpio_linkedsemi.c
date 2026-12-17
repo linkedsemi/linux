@@ -233,10 +233,11 @@ static int ls_gpio_direction_output(struct gpio_chip *gc, unsigned int offset,
 
 	ls_pin_to_group(offset, &grp, &bit);
 	spin_lock_irqsave(lg->lock, flags);
-	if (value)
+	if (value) {
 		ls_rmw(lg, ls_grp_reg(LS_GPIO_O, grp), 0, BIT(bit));
-	else
+	} else {
 		ls_rmw(lg, ls_grp_reg(LS_GPIO_O, grp), BIT(bit), 0);
+	}
 	ls_rmw(lg, ls_grp_reg(LS_GPIO_OE, grp), 0, BIT(bit));
 	ls_rmw(lg, ls_grp_reg(LS_GPIO_IE, grp), BIT(bit), 0);
 	spin_unlock_irqrestore(lg->lock, flags);
@@ -252,10 +253,11 @@ static int ls_gpio_get(struct gpio_chip *gc, unsigned int offset)
 
 	ls_pin_to_group(offset, &grp, &bit);
 
-	if (ls_read(lg, ls_grp_reg(LS_GPIO_OE, grp)) & BIT(bit))
+	if (ls_read(lg, ls_grp_reg(LS_GPIO_OE, grp)) & BIT(bit)) {
 		reg = ls_grp_reg(LS_GPIO_O, grp);
-	else
+	} else {
 		reg = ls_grp_reg(LS_GPIO_I, grp);
+	}
 
 	return !!(ls_read(lg, reg) & BIT(bit));
 }
@@ -268,10 +270,11 @@ static int ls_gpio_set(struct gpio_chip *gc, unsigned int offset, int value)
 
 	ls_pin_to_group(offset, &grp, &bit);
 	spin_lock_irqsave(lg->lock, flags);
-	if (value)
+	if (value) {
 		ls_rmw(lg, ls_grp_reg(LS_GPIO_O, grp), 0, BIT(bit));
-	else
+	} else {
 		ls_rmw(lg, ls_grp_reg(LS_GPIO_O, grp), BIT(bit), 0);
+	}
 	spin_unlock_irqrestore(lg->lock, flags);
 
 	return 0;
@@ -283,8 +286,9 @@ static int ls_gpio_get_direction(struct gpio_chip *gc, unsigned int offset)
 	unsigned int grp, bit;
 
 	ls_pin_to_group(offset, &grp, &bit);
-	if (ls_read(lg, ls_grp_reg(LS_GPIO_OE, grp)) & BIT(bit))
+	if (ls_read(lg, ls_grp_reg(LS_GPIO_OE, grp)) & BIT(bit)) {
 		return GPIO_LINE_DIRECTION_OUT;
+	}
 	return GPIO_LINE_DIRECTION_IN;
 }
 
@@ -297,8 +301,9 @@ static int ls_gpio_set_config(struct gpio_chip *gc, unsigned int offset,
 {
 	struct ls_gpio *lg = container_of(gc, struct ls_gpio, gc);
 
-	if (offset >= gc->ngpio)
+	if (offset >= gc->ngpio) {
 		return -EINVAL;
+	}
 
 	switch (pinconf_to_config_param(config)) {
 	case PIN_CONFIG_INPUT_DEBOUNCE:
@@ -373,8 +378,9 @@ static const struct ls_exti_port *ls_gpio_to_exti(unsigned int offset)
 	for (i = 0; i < ARRAY_SIZE(ls_exti_ports); i++) {
 		const struct ls_exti_port *p = &ls_exti_ports[i];
 
-		if (offset >= p->base && offset < p->base + p->nbits)
+		if (offset >= p->base && offset < p->base + p->nbits) {
 			return p;
+		}
 	}
 
 	return NULL;
@@ -434,9 +440,10 @@ static void ls_exti_ports_selftest(struct device *dev)
 		}
 	}
 
-	if (npins != LS_GPIO_NPINS)
+	if (npins != LS_GPIO_NPINS) {
 		dev_warn(dev, "exti: port table covers %u of %u pins\n",
 			 npins, LS_GPIO_NPINS);
+	}
 }
 
 static void ls_exti_write_lines(struct ls_gpio *lg, unsigned int block,
@@ -450,21 +457,26 @@ static int ls_exti_line_claim(struct ls_gpio *lg, unsigned int offset)
 	const struct ls_exti_port *p = ls_gpio_to_exti(offset);
 	unsigned int line, db_owner;
 
-	if (!p)
+	if (!p) {
 		return -EINVAL;
+	}
 
 	line = ls_exti_line(p, offset);
-	if (line >= LS_EXTI_NR_LINES)
+	if (line >= LS_EXTI_NR_LINES) {
 		return -EINVAL;
+	}
 
-	if (lg->line_irq_owner[line] == offset)
+	if (lg->line_irq_owner[line] == offset) {
 		return 0;
-	if (lg->line_irq_owner[line] != LS_EXTI_LINE_FREE)
+	}
+	if (lg->line_irq_owner[line] != LS_EXTI_LINE_FREE) {
 		return -EBUSY;
+	}
 
 	db_owner = lg->line_db_owner[line];
-	if (db_owner != LS_EXTI_LINE_FREE && db_owner != offset)
+	if (db_owner != LS_EXTI_LINE_FREE && db_owner != offset) {
 		return -EBUSY;
+	}
 
 	lg->line_irq_owner[line] = offset;
 	return 0;
@@ -475,22 +487,27 @@ static void ls_exti_line_release(struct ls_gpio *lg, unsigned int offset)
 	const struct ls_exti_port *p = ls_gpio_to_exti(offset);
 	unsigned int line;
 
-	if (!p)
+	if (!p) {
 		return;
+	}
 
 	line = ls_exti_line(p, offset);
-	if (line >= LS_EXTI_NR_LINES)
+	if (line >= LS_EXTI_NR_LINES) {
 		return;
+	}
 
-	if (lg->line_irq_owner[line] == offset)
+	if (lg->line_irq_owner[line] == offset) {
 		lg->line_irq_owner[line] = LS_EXTI_LINE_FREE;
+	}
 
-	if (lg->line_db_owner[line] == offset)
+	if (lg->line_db_owner[line] == offset) {
 		lg->line_db_owner[line] = LS_EXTI_LINE_FREE;
+	}
 
 	if (lg->line_irq_owner[line] != LS_EXTI_LINE_FREE ||
-	    lg->line_db_owner[line] != LS_EXTI_LINE_FREE)
+	    lg->line_db_owner[line] != LS_EXTI_LINE_FREE) {
 		return;
+	}
 
 	lg->exti_line_db_masked &= ~BIT(line);
 
@@ -505,12 +522,14 @@ static bool ls_exti_line_is_ours(struct ls_gpio *lg, unsigned int offset)
 	const struct ls_exti_port *p = ls_gpio_to_exti(offset);
 	unsigned int line;
 
-	if (!p)
+	if (!p) {
 		return false;
+	}
 
 	line = ls_exti_line(p, offset);
-	if (line >= LS_EXTI_NR_LINES)
+	if (line >= LS_EXTI_NR_LINES) {
 		return false;
+	}
 
 	return lg->line_irq_owner[line] == offset;
 }
@@ -560,8 +579,9 @@ static u32 ls_exti_dbc_encode(struct device *dev, u32 pclk_hz,
 		u64 pre = DIV_ROUND_UP_ULL(cycles, cnt + 1);
 		u64 window;
 
-		if (pre > LS_EXTI_DBC_PRE_MAX + 1)
+		if (pre > LS_EXTI_DBC_PRE_MAX + 1) {
 			continue;
+		}
 
 		window = pre * (cnt + 1);
 		if (window < best) {
@@ -592,16 +612,19 @@ static int ls_exti_set_debounce(struct ls_gpio *lg, unsigned int offset,
 
 	might_sleep();
 
-	if (lg->irq_path != LS_IRQ_PATH_EXTI || !p)
+	if (lg->irq_path != LS_IRQ_PATH_EXTI || !p) {
 		return -ENOTSUPP;
+	}
 
 	line = ls_exti_line(p, offset);
-	if (line >= LS_EXTI_NR_LINES)
+	if (line >= LS_EXTI_NR_LINES) {
 		return -EINVAL;
+	}
 
-	if (enable)
+	if (enable) {
 		dbc = ls_exti_dbc_encode(dev, lg->exti_pclk_hz, usec,
 					 &filter_ns);
+	}
 
 	mutex_lock(&lg->debounce_lock);
 
@@ -631,18 +654,20 @@ static int ls_exti_set_debounce(struct ls_gpio *lg, unsigned int offset,
 
 	if (enable == filtered && !window) {
 
-		if (enable)
+		if (enable) {
 			lg->line_db_owner[line] = offset;
-		else
+		} else {
 			lg->line_db_owner[line] = LS_EXTI_LINE_FREE;
+		}
 		spin_unlock_irqrestore(lg->lock, flags);
 		mutex_unlock(&lg->debounce_lock);
 		return 0;
 	}
 
 	restart = BIT(line);
-	if (window)
+	if (window) {
 		restart |= db;
+	}
 	masked = lg->exti_line_en & restart;
 	if (masked) {
 		ls_exti_write_lines(lg, 0, LS_EXTI_EIDR, masked);
@@ -661,10 +686,11 @@ static int ls_exti_set_debounce(struct ls_gpio *lg, unsigned int offset,
 	lg->exti_db = db;
 	ls_exti_write_lines(lg, 0, LS_EXTI_EDB, db);
 
-	if (enable)
+	if (enable) {
 		lg->line_db_owner[line] = offset;
-	else
+	} else {
 		lg->line_db_owner[line] = LS_EXTI_LINE_FREE;
+	}
 
 	if (!enable) {
 
@@ -684,10 +710,11 @@ static int ls_exti_set_debounce(struct ls_gpio *lg, unsigned int offset,
 
 	spin_unlock_irqrestore(lg->lock, flags);
 
-	if (window && (db & ~BIT(line)))
+	if (window && (db & ~BIT(line))) {
 		dev_warn(dev,
 			 "shared debounce window %u us applies to every line\n",
 			 usec);
+	}
 
 	min_us = (unsigned long)DIV_ROUND_UP_ULL(filter_ns, NSEC_PER_USEC);
 	min_us += (unsigned long)DIV_ROUND_UP_ULL(6ULL * USEC_PER_SEC,
@@ -700,8 +727,9 @@ static int ls_exti_set_debounce(struct ls_gpio *lg, unsigned int offset,
 
 	restore = lg->exti_line_en | lg->exti_line_db_masked;
 	ls_exti_write_lines(lg, 0, LS_EXTI_EICR, restart & lg->exti_db);
-	if (restore)
+	if (restore) {
 		ls_exti_write_lines(lg, 0, LS_EXTI_EIER, restore);
+	}
 	lg->exti_line_en = restore;
 	lg->exti_settling = false;
 	lg->exti_line_db_masked = 0;
@@ -786,8 +814,9 @@ static const struct ls_intr0_port *ls_gpio_to_intr0(unsigned int offset)
 	for (i = 0; i < ARRAY_SIZE(ls_intr0_ports); i++) {
 		const struct ls_intr0_port *p = &ls_intr0_ports[i];
 
-		if (offset >= p->base && offset < p->base + p->nbits)
+		if (offset >= p->base && offset < p->base + p->nbits) {
 			return p;
+		}
 	}
 
 	return NULL;
@@ -835,9 +864,10 @@ static void ls_intr0_ports_selftest(struct device *dev)
 		}
 	}
 
-	if (npins != LS_GPIO_NPINS)
+	if (npins != LS_GPIO_NPINS) {
 		dev_warn(dev, "intr0: port table covers %u of %u pins\n",
 			 npins, LS_GPIO_NPINS);
+	}
 }
 
 static u32 ls_intr0_bit(const struct ls_intr0_port *p, unsigned int local,
@@ -857,10 +887,12 @@ static void ls_intr0_set_mask(struct ls_gpio *lg,
 	u32 fall = ls_intr0_bit(p, local, false);
 	u32 set = 0;
 
-	if (edges & LS_EDGE_RISING)
+	if (edges & LS_EDGE_RISING) {
 		set |= rise;
-	if (edges & LS_EDGE_FALLING)
+	}
+	if (edges & LS_EDGE_FALLING) {
 		set |= fall;
+	}
 
 	ls_rmw(lg, reg, rise | fall, set);
 }
@@ -884,8 +916,9 @@ static void ls_exti_mask_line(struct ls_gpio *lg, unsigned int offset)
 	const struct ls_exti_port *p = ls_gpio_to_exti(offset);
 	unsigned int line;
 
-	if (!p || !ls_exti_line_is_ours(lg, offset))
+	if (!p || !ls_exti_line_is_ours(lg, offset)) {
 		return;
+	}
 
 	line = ls_exti_line(p, offset);
 
@@ -900,19 +933,23 @@ static void ls_exti_unmask_line(struct ls_gpio *lg, unsigned int offset)
 	unsigned int line;
 	u8 edges;
 
-	if (!p)
+	if (!p) {
 		return;
+	}
 
 	line = ls_exti_line(p, offset);
-	if (line >= LS_EXTI_NR_LINES)
+	if (line >= LS_EXTI_NR_LINES) {
 		return;
+	}
 
-	if (ls_exti_line_claim(lg, offset))
+	if (ls_exti_line_claim(lg, offset)) {
 		return;
+	}
 
 	edges = lg->trigger[offset];
-	if (!edges)
+	if (!edges) {
 		edges = LS_EDGE_RISING | LS_EDGE_FALLING;
+	}
 
 	ls_exti_set_port(lg, p, line);
 	ls_exti_set_edges(lg, p->block, line, edges);
@@ -937,8 +974,9 @@ static void ls_gpio_irq_mask(struct irq_data *d)
 
 	spin_lock_irqsave(lg->lock, flags);
 	if (lg->irq_path == LS_IRQ_PATH_INTR0) {
-		if (p)
+		if (p) {
 			ls_intr0_set_mask(lg, p, offset - p->base, 0);
+		}
 	} else {
 		ls_exti_mask_line(lg, offset);
 	}
@@ -962,8 +1000,9 @@ static void ls_gpio_irq_unmask(struct irq_data *d)
 		if (p) {
 			u8 edges = lg->trigger[offset];
 
-			if (!edges)
+			if (!edges) {
 				edges = LS_EDGE_RISING | LS_EDGE_FALLING;
+			}
 			ls_intr0_set_mask(lg, p, offset - p->base, edges);
 		}
 	} else {
@@ -999,19 +1038,22 @@ static int ls_gpio_irq_set_type(struct irq_data *d, unsigned int type)
 		return -EINVAL;
 	}
 
-	if (offset >= gc->ngpio)
+	if (offset >= gc->ngpio) {
 		return -EINVAL;
+	}
 
 	if (lg->irq_path != LS_IRQ_PATH_INTR0) {
 		unsigned int line;
 
 		e = ls_gpio_to_exti(offset);
-		if (!e)
+		if (!e) {
 			return -EINVAL;
+		}
 
 		line = ls_exti_line(e, offset);
-		if (line >= LS_EXTI_NR_LINES)
+		if (line >= LS_EXTI_NR_LINES) {
 			return -EINVAL;
+		}
 
 		spin_lock_irqsave(lg->lock, flags);
 
@@ -1036,14 +1078,16 @@ static int ls_gpio_irq_set_type(struct irq_data *d, unsigned int type)
 	}
 
 	p = ls_gpio_to_intr0(offset);
-	if (!p)
+	if (!p) {
 		return -EINVAL;
+	}
 
 	spin_lock_irqsave(lg->lock, flags);
 	lg->trigger[offset] = edges;
 
-	if (!irqd_irq_disabled(d))
+	if (!irqd_irq_disabled(d)) {
 		ls_intr0_set_mask(lg, p, offset - p->base, edges);
+	}
 
 	ls_intr0_clear_pin(lg, p, offset - p->base);
 	spin_unlock_irqrestore(lg->lock, flags);
@@ -1064,8 +1108,9 @@ static void ls_gpio_irq_handler(struct irq_desc *desc)
 		u32 status;
 
 		status = ls_read(lg, LS_INTR0_STT_BASE + i * LS_GRP_STRIDE);
-		if (!status)
+		if (!status) {
 			continue;
+		}
 
 		ls_intr0_clear(lg, i, status);
 
@@ -1073,22 +1118,25 @@ static void ls_gpio_irq_handler(struct irq_desc *desc)
 			const struct ls_intr0_port *p = &ls_intr0_ports[j];
 			unsigned int local;
 
-			if (p->reg != i)
+			if (p->reg != i) {
 				continue;
+			}
 
 			for (local = 0; local < p->nbits; local++) {
 				unsigned int gpio = p->base + local;
 				u32 active;
 
-				if (gpio >= gc->ngpio)
+				if (gpio >= gc->ngpio) {
 					continue;
+				}
 
 				active = status &
 					 (ls_intr0_bit(p, local, true) |
 					  ls_intr0_bit(p, local, false));
-				if (active)
+				if (active) {
 					generic_handle_domain_irq(gc->irq.domain,
 								  gpio);
+				}
 			}
 		}
 	}
@@ -1107,11 +1155,13 @@ static void ls_exti_irq_handler(struct irq_desc *desc)
 	unsigned long flags;
 
 	for (block = 0; block < LS_EXTI_NR_BLOCKS; block++)
-		if (lg->exti_irq[block] == (int)irq)
+		if (lg->exti_irq[block] == (int)irq) {
 			break;
+		}
 
-	if (WARN_ON_ONCE(block == LS_EXTI_NR_BLOCKS))
+	if (WARN_ON_ONCE(block == LS_EXTI_NR_BLOCKS)) {
 		return;
+	}
 
 	chained_irq_enter(chip, desc);
 
@@ -1127,8 +1177,9 @@ static void ls_exti_irq_handler(struct irq_desc *desc)
 		}
 
 		p = ls_gpio_to_exti(owner);
-		if (!p || p->block != block)
+		if (!p || p->block != block) {
 			owners[line] = LS_EXTI_LINE_FREE;
+		}
 	}
 	spin_unlock_irqrestore(lg->lock, flags);
 
@@ -1148,10 +1199,12 @@ static void ls_exti_irq_handler(struct irq_desc *desc)
 		spin_unlock_irqrestore(lg->lock, flags);
 
 		for (line = 0; line < LS_EXTI_NR_LINES; line++) {
-			if (!(pending & BIT(line)))
+			if (!(pending & BIT(line))) {
 				continue;
-			if (owners[line] >= gc->ngpio)
+			}
+			if (owners[line] >= gc->ngpio) {
 				continue;
+			}
 
 			generic_handle_domain_irq(gc->irq.domain,
 						  owners[line]);
@@ -1169,11 +1222,13 @@ static int ls_gpio_irq_request_resources(struct irq_data *d)
 	int ret;
 
 	ret = gpiochip_irq_reqres(d);
-	if (ret)
+	if (ret) {
 		return ret;
+	}
 
-	if (lg->irq_path != LS_IRQ_PATH_EXTI)
+	if (lg->irq_path != LS_IRQ_PATH_EXTI) {
 		return 0;
+	}
 
 	spin_lock_irqsave(lg->lock, flags);
 	ret = ls_exti_line_claim(lg, d->hwirq);
@@ -1216,13 +1271,16 @@ static enum ls_irq_path ls_irq_path_from_dt(struct device *dev)
 	const char *name = NULL;
 
 	if (device_property_read_string(dev, "linkedsemi,irq-path", &name) ||
-	    !name)
+	    !name) {
 		return LS_IRQ_PATH_INTR0;
+	}
 
-	if (!strcmp(name, "intr0"))
+	if (!strcmp(name, "intr0")) {
 		return LS_IRQ_PATH_INTR0;
-	if (!strcmp(name, "exti"))
+	}
+	if (!strcmp(name, "exti")) {
 		return LS_IRQ_PATH_EXTI;
+	}
 
 	dev_err(dev, "unknown linkedsemi,irq-path \"%s\", using intr0\n", name);
 	return LS_IRQ_PATH_INTR0;
@@ -1237,11 +1295,13 @@ static int ls_irq_get_parents(struct platform_device *pdev, struct ls_gpio *lg)
 	if (lg->irq_path == LS_IRQ_PATH_INTR0) {
 
 		irq = platform_get_irq_byname_optional(pdev, "intr0");
-		if (irq == -ENXIO)
+		if (irq == -ENXIO) {
 			irq = platform_get_irq(pdev, 0);
-		if (irq < 0)
+		}
+		if (irq < 0) {
 			return dev_err_probe(dev, irq,
 					     "failed to get intr0 IRQ\n");
+		}
 
 		lg->irq = irq;
 		return 0;
@@ -1250,9 +1310,10 @@ static int ls_irq_get_parents(struct platform_device *pdev, struct ls_gpio *lg)
 	for (i = 0; i < LS_EXTI_NR_BLOCKS; i++) {
 		irq = platform_get_irq_byname_optional(pdev,
 						       ls_exti_blocks[i].name);
-		if (irq < 0)
+		if (irq < 0) {
 			return dev_err_probe(dev, irq, "failed to get %s IRQ\n",
 					     ls_exti_blocks[i].name);
+		}
 
 		lg->exti_irq[i] = irq;
 	}
@@ -1277,9 +1338,10 @@ static int ls_exti_pclk_enable(struct device *dev, struct ls_gpio *lg)
 
 	ret = regmap_update_bits(lg->pinmux, LS_PINMUX_APB_CFG_OFF,
 				 LS_PINMUX_APB_CLK, LS_PINMUX_APB_CLK);
-	if (ret)
+	if (ret) {
 		return dev_err_probe(dev, ret,
 				     "failed to enable pin_mux_apb_clk\n");
+	}
 
 	return 0;
 }
@@ -1295,9 +1357,10 @@ static int ls_exti_pclk_init(struct device *dev, struct ls_gpio *lg)
 
 	ret = device_property_read_u32(dev, "linkedsemi,exti-pclk-hz", &hz);
 	if (!ret) {
-		if (!hz)
+		if (!hz) {
 			return dev_err_probe(dev, -EINVAL,
 					     "linkedsemi,exti-pclk-hz is 0\n");
+		}
 		lg->exti_pclk_hz = hz;
 	}
 
@@ -1313,16 +1376,18 @@ static int ls_pinmux_clk_init(struct device *dev, struct ls_gpio *lg)
 					      "linkedsemi,pinmux-syscon");
 	if (IS_ERR(map)) {
 		ret = PTR_ERR(map);
-		if (ret != -ENODEV)
+		if (ret != -ENODEV) {
 			return dev_err_probe(dev, ret,
 					     "pinmux syscon lookup failed\n");
+		}
 		map = NULL;
 	}
 	lg->pinmux = map;
 
 	ret = ls_exti_pclk_init(dev, lg);
-	if (ret)
+	if (ret) {
 		return ret;
+	}
 
 	return ls_exti_pclk_enable(dev, lg);
 }
@@ -1336,21 +1401,24 @@ static int ls_gpio_probe(struct platform_device *pdev)
 	int ret;
 
 	lg = devm_kzalloc(dev, sizeof(*lg), GFP_KERNEL);
-	if (!lg)
+	if (!lg) {
 		return -ENOMEM;
+	}
 
 	{
 		struct resource *res = platform_get_resource(pdev,
 							     IORESOURCE_MEM, 0);
 
-		if (!res)
+		if (!res) {
 			return dev_err_probe(dev, -ENXIO,
 					     "no memory resource\n");
+		}
 		lg->base = linkedsemi_sysc_map_resource(dev, res);
 	}
-	if (IS_ERR(lg->base))
+	if (IS_ERR(lg->base)) {
 		return dev_err_probe(dev, PTR_ERR(lg->base),
 				     "failed to map GPIO registers\n");
+	}
 
 	lg->lock = linkedsemi_sysc_lock();
 	mutex_init(&lg->debounce_lock);
@@ -1358,8 +1426,9 @@ static int ls_gpio_probe(struct platform_device *pdev)
 	lg->irq_path = ls_irq_path_from_dt(dev);
 
 	ret = ls_pinmux_clk_init(dev, lg);
-	if (ret)
+	if (ret) {
 		return ret;
+	}
 
 	memset(lg->line_irq_owner, LS_EXTI_LINE_FREE,
 	       sizeof(lg->line_irq_owner));
@@ -1378,14 +1447,16 @@ static int ls_gpio_probe(struct platform_device *pdev)
 
 	ls_exti_reset(lg);
 
-	if (lg->irq_path == LS_IRQ_PATH_INTR0)
+	if (lg->irq_path == LS_IRQ_PATH_INTR0) {
 		ls_rmw(lg, LS_INTR_SEL, 0, BIT(0));
+	}
 
 	if (ls_gpio_selftest) {
-		if (lg->irq_path == LS_IRQ_PATH_INTR0)
+		if (lg->irq_path == LS_IRQ_PATH_INTR0) {
 			ls_intr0_ports_selftest(dev);
-		else
+		} else {
 			ls_exti_ports_selftest(dev);
+		}
 	}
 
 	lg->gc.label		= dev_name(dev);
@@ -1399,20 +1470,23 @@ static int ls_gpio_probe(struct platform_device *pdev)
 		u32 ngpios = LS_GPIO_NPINS;
 
 		ret = device_property_read_u32(dev, "ngpios", &ngpios);
-		if (ret && ret != -EINVAL && ret != -ENOENT)
+		if (ret && ret != -EINVAL && ret != -ENOENT) {
 			return dev_err_probe(dev, ret,
 					     "failed to read ngpios\n");
-		if (!ret && (!ngpios || ngpios > LS_GPIO_NPINS))
+		}
+		if (!ret && (!ngpios || ngpios > LS_GPIO_NPINS)) {
 			return dev_err_probe(dev, -EINVAL,
 					     "ngpios %u out of range 1..%u\n",
 					     ngpios, LS_GPIO_NPINS);
+		}
 		lg->gc.ngpio = ngpios;
 	}
 
 	lg->trigger = devm_kcalloc(dev, lg->gc.ngpio, sizeof(*lg->trigger),
 				   GFP_KERNEL);
-	if (!lg->trigger)
+	if (!lg->trigger) {
 		return -ENOMEM;
+	}
 
 	lg->gc.get_direction	= ls_gpio_get_direction;
 	lg->gc.direction_input	= ls_gpio_direction_input;
@@ -1425,8 +1499,9 @@ static int ls_gpio_probe(struct platform_device *pdev)
 	lg->gc.free		= gpiochip_generic_free;
 
 	ret = ls_irq_get_parents(pdev, lg);
-	if (ret)
+	if (ret) {
 		return ret;
+	}
 
 	girq = &lg->gc.irq;
 	gpio_irq_chip_set_chip(girq, &ls_gpio_irq_chip);
@@ -1443,8 +1518,9 @@ static int ls_gpio_probe(struct platform_device *pdev)
 
 	girq->parents = devm_kcalloc(dev, girq->num_parents,
 				     sizeof(*girq->parents), GFP_KERNEL);
-	if (!girq->parents)
+	if (!girq->parents) {
 		return -ENOMEM;
+	}
 
 	if (lg->irq_path == LS_IRQ_PATH_INTR0) {
 		girq->parents[0] = lg->irq;
@@ -1454,9 +1530,10 @@ static int ls_gpio_probe(struct platform_device *pdev)
 	}
 
 	ret = devm_gpiochip_add_data(dev, &lg->gc, lg);
-	if (ret)
+	if (ret) {
 		return dev_err_probe(dev, ret,
 				     "failed to register GPIO chip\n");
+	}
 
 	platform_set_drvdata(pdev, lg);
 	dev_dbg(dev, "registered %u GPIOs\n", lg->gc.ngpio);
@@ -1469,8 +1546,9 @@ static void ls_gpio_remove(struct platform_device *pdev)
 	struct ls_gpio *lg = platform_get_drvdata(pdev);
 	unsigned int i;
 
-	if (!lg)
+	if (!lg) {
 		return;
+	}
 	for (i = 0; i < LS_INTR0_NR_REGS; i++) {
 		ls_write(lg, LS_INTR1_MSK_BASE + i * LS_GRP_STRIDE, 0);
 		ls_write(lg, LS_INTR0_MSK_BASE + i * LS_GRP_STRIDE, 0);

@@ -77,13 +77,15 @@ void __iomem *linkedsemi_sysc_map_resource(struct device *dev,
 	unsigned int i;
 	int ret;
 
-	if (!dev || !res)
+	if (!dev || !res) {
 		return ERR_PTR(-EINVAL);
+	}
 
 	start = res->start;
 	size = resource_size(res);
-	if (!size)
+	if (!size) {
 		return ERR_PTR(-EINVAL);
+	}
 
 	mutex_lock(&linkedsemi_sysc_mutex);
 	for (i = 0; i < LINKEDSEMI_SYSC_MAX_MAPS; i++) {
@@ -145,12 +147,14 @@ void __iomem *linkedsemi_sysc_map_phandle(struct device *dev,
 	int ret;
 
 	np = of_parse_phandle(dev->of_node, prop, 0);
-	if (!np)
+	if (!np) {
 		return ERR_PTR(-ENODEV);
+	}
 	ret = of_address_to_resource(np, 0, &res);
 	of_node_put(np);
-	if (ret)
+	if (ret) {
 		return ERR_PTR(ret);
+	}
 
 	return linkedsemi_sysc_map_resource(dev, &res);
 }

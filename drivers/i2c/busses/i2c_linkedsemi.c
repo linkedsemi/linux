@@ -143,8 +143,9 @@ static void ls_i2c_rx_fifo_drain(struct ls_i2c *i2c)
 	int drain;
 
 	for (drain = 0; drain < LS_I2C_FIFO_DEPTH; drain++) {
-		if (!(readl(base + LS_I2C_SR) & LS_SR_RXNE))
+		if (!(readl(base + LS_I2C_SR) & LS_SR_RXNE)) {
 			break;
+		}
 		readb(base + LS_I2C_RXDR);
 	}
 }
@@ -187,12 +188,14 @@ static int ls_i2c_timing_param_set(struct ls_i2c *i2c, u32 bus_freq)
 	s16 scldel;
 	s16 sdadel;
 
-	if (!bus_freq || !i2c->clk_freq)
+	if (!bus_freq || !i2c->clk_freq) {
 		return -EINVAL;
+	}
 
 	period_ns = LS_I2C_FILTER_PERIOD_NS / bus_freq;
-	if (period_ns <= LS_I2C_SCL_OVERHEAD_NS)
+	if (period_ns <= LS_I2C_SCL_OVERHEAD_NS) {
 		return -EINVAL;
+	}
 
 	tick_num = (u64)(period_ns - LS_I2C_SCL_OVERHEAD_NS) * i2c->clk_freq;
 	do {
@@ -201,25 +204,29 @@ static int ls_i2c_timing_param_set(struct ls_i2c *i2c, u32 bus_freq)
 		total = tick_num / prescalar_period;
 	} while (total > 256 && prescalar <= 16);
 
-	if (total < 16 || prescalar > 16)
+	if (total < 16 || prescalar > 16) {
 		return -EINVAL;
+	}
 
 	prescalar_period = (u64)prescalar * LS_I2C_FILTER_PERIOD_NS;
 	total = (tick_num + prescalar_period / 2) / prescalar_period;
 
 	scll = total / 2;
 	sclh = total - LS_I2C_SCL_TICK_OFFSET - scll;
-	if (scll < 1)
+	if (scll < 1) {
 		scll = 1;
-	if (sclh < 0)
+	}
+	if (sclh < 0) {
 		sclh = 0;
+	}
 
-	if (bus_freq <= 100000)
+	if (bus_freq <= 100000) {
 		min_low_ps = 4700000;
-	else if (bus_freq <= 400000)
+	} else if (bus_freq <= 400000) {
 		min_low_ps = 1300000;
-	else
+	} else {
 		min_low_ps = 500000;
+	}
 
 	tick_ps = (u64)prescalar * 1000000000000ULL / i2c->clk_freq;
 	fall_ps = (u32)((u64)LS_I2C_SCL_OVERHEAD_NS * 1000 / 3);
@@ -230,17 +237,20 @@ static int ls_i2c_timing_param_set(struct ls_i2c *i2c, u32 bus_freq)
 	}
 
 	scldel = scll / 3;
-	if (scldel > 15)
+	if (scldel > 15) {
 		scldel = 15;
-	else if (scldel < 5)
+	} else if (scldel < 5) {
 		scldel = 5;
+	}
 	sdadel = scldel - 4;
-	if (sdadel > 10)
+	if (sdadel > 10) {
 		sdadel = 10;
-	else if (sdadel < 1)
+	} else if (sdadel < 1) {
 		sdadel = 1;
-	if (scldel <= sdadel + 5)
+	}
+	if (scldel <= sdadel + 5) {
 		scldel = sdadel + 5;
+	}
 
 	writel(ls_i2c_timingr_make(prescalar - 1, scldel, sdadel,
 				   scll, sclh),
@@ -262,10 +272,12 @@ static void ls_i2c_timeout_config(struct ls_i2c *i2c)
 
 	cycles = (u64)timeout_us * i2c->clk_freq / 1000000;
 	timeouta = (u32)(cycles / 2048);
-	if (timeouta > 0)
+	if (timeouta > 0) {
 		timeouta--;
-	if (timeouta > 4095)
+	}
+	if (timeouta > 4095) {
 		timeouta = 4095;
+	}
 
 	timeoutr = FIELD_PREP(LS_TIMEOUTR_TIMEOUTA, timeouta) |
 		   LS_TIMEOUTR_TIMEOUTEN;
@@ -273,10 +285,12 @@ static void ls_i2c_timeout_config(struct ls_i2c *i2c)
 
 	cycles = (u64)LS_I2C_EXT_TIMEOUT_US * i2c->clk_freq / 1000000;
 	timeoutb = DIV_ROUND_UP(cycles, 2048);
-	if (timeoutb > 0)
+	if (timeoutb > 0) {
 		timeoutb--;
-	if (timeoutb > 0xfff)
+	}
+	if (timeoutb > 0xfff) {
 		timeoutb = 0xfff;
+	}
 
 	timeoutr &= ~LS_TIMEOUTR_TEXTEN;
 	writel(timeoutr, i2c->base + LS_I2C_TIMEOUTR);
@@ -343,26 +357,30 @@ static void ls_i2c_cr2_program(struct ls_i2c *i2c)
 
 	hi = readb(base + LS_I2C_CR2 + 3);
 	hi &= ~(LS_CR2_SLV_NBYTES_UPD >> 24);
-	if (start)
+	if (start) {
 		hi &= ~(LS_CR2_RELOAD >> 24);
-	else
+	} else {
 		hi |= LS_CR2_RELOAD >> 24;
+	}
 	writeb(hi, base + LS_I2C_CR2 + 3);
 	writeb(i2c->xfer_len, base + LS_I2C_CR2 + 2);
 	if (i2c->msg_remain <= LS_I2C_MAX_NBYTES &&
-	    !(msg->flags & I2C_M_RECV_LEN))
+	    !(msg->flags & I2C_M_RECV_LEN)) {
 		hi &= ~(LS_CR2_RELOAD >> 24);
-	else
+	} else {
 		hi |= LS_CR2_RELOAD >> 24;
+	}
 	writeb(hi, base + LS_I2C_CR2 + 3);
 
-	if (read && start)
+	if (read && start) {
 		ls_i2c_rx_fifo_drain(i2c);
+	}
 
 	if (start) {
 		lo = msg->addr << 1;
-		if (read)
+		if (read) {
 			lo |= LS_CR2_RD_WRN;
+		}
 		lo |= LS_CR2_START;
 		writew(lo, base + LS_I2C_CR2);
 	}
@@ -394,10 +412,12 @@ static void ls_i2c_start_or_reload(struct ls_i2c *i2c)
 		u32 ier = LS_INT_STOP | LS_INT_NACK | LS_INT_ERR;
 
 		ls_i2c_write_fifo(i2c, &i2c->xfer_buf, &i2c->xfer_remain);
-		if (i2c->xfer_len)
+		if (i2c->xfer_len) {
 			ier |= LS_INT_TXE;
-		if (!i2c->xfer_remain)
+		}
+		if (!i2c->xfer_remain) {
 			ier |= LS_INT_TCR | LS_INT_TC;
+		}
 		writel(ier, base + LS_I2C_IER);
 	}
 }
@@ -464,10 +484,11 @@ static void ls_i2c_isr_normal_handle(struct ls_i2c *i2c, u32 irq_status)
 		u32 cr2;
 
 		writel(LS_INT_NACK, base + LS_I2C_ICR);
-		if (i2c->addr_acked)
+		if (i2c->addr_acked) {
 			i2c->errs |= LS_ERR_NACK;
-		else
+		} else {
 			i2c->errs |= LS_ERR_ADDR_NACK;
+		}
 		cr2 = readl(base + LS_I2C_CR2);
 		cr2 |= LS_CR2_STOP;
 		writel(cr2, base + LS_I2C_CR2);
@@ -486,8 +507,9 @@ static void ls_i2c_isr_normal_handle(struct ls_i2c *i2c, u32 irq_status)
 		writel(LS_INT_TCR | LS_INT_TC, base + LS_I2C_IDR);
 		writel(LS_INT_TC, base + LS_I2C_ICR);
 
-		if (!i2c->msg)
+		if (!i2c->msg) {
 			return;
+		}
 		if ((i2c->msg_idx + 1) == i2c->msg_num) {
 			cr2 = readl(base + LS_I2C_CR2);
 			cr2 |= LS_CR2_STOP;
@@ -503,15 +525,17 @@ static void ls_i2c_isr_normal_handle(struct ls_i2c *i2c, u32 irq_status)
 		writel(LS_INT_TCR | LS_INT_TC, base + LS_I2C_IDR);
 		writel(LS_INT_TCR, base + LS_I2C_ICR);
 
-		if (!i2c->msg)
+		if (!i2c->msg) {
 			return;
+		}
 		if (i2c->recv_len_pending && i2c->xfer_remain == 0) {
 			struct i2c_msg *msg = &i2c->msg[i2c->msg_idx];
 			u8 len_val = msg->buf[0];
 			unsigned int already_read;
 
-			if (len_val > I2C_SMBUS_BLOCK_MAX)
+			if (len_val > I2C_SMBUS_BLOCK_MAX) {
 				len_val = I2C_SMBUS_BLOCK_MAX;
+			}
 			already_read = i2c->xfer_buf - msg->buf;
 			i2c->recv_len_total[i2c->msg_idx] =
 				len_val + already_read;
@@ -546,14 +570,16 @@ static irqreturn_t ls_i2c_isr(int irq, void *dev_id)
 	while (1) {
 		u32 irq_status = readl(base + LS_I2C_IFM);
 
-		if (!irq_status)
+		if (!irq_status) {
 			break;
+		}
 
 		ls_i2c_isr_error_handle(i2c, irq_status);
-		if (!(irq_status & LS_INT_ERR))
+		if (!(irq_status & LS_INT_ERR)) {
 			ls_i2c_isr_normal_handle(i2c, irq_status);
-		else if (i2c->msg)
+		} else if (i2c->msg) {
 			complete(&i2c->complete);
+		}
 	}
 	spin_unlock(&i2c->lock);
 
@@ -616,33 +642,36 @@ static int ls_i2c_xfer_once(struct ls_i2c *i2c, struct i2c_msg *msgs, int num)
 
 	spin_lock_irqsave(&i2c->lock, flags);
 	if (i2c->errs) {
-		if (i2c->errs & LS_ERR_ADDR_NACK)
+		if (i2c->errs & LS_ERR_ADDR_NACK) {
 			ret = -ENXIO;
-		else if (i2c->errs & LS_ERR_NACK)
+		} else if (i2c->errs & LS_ERR_NACK) {
 			ret = -EREMOTEIO;
-		else if (i2c->errs & (LS_ERR_TIMEOUT | LS_ERR_TOUT))
+		} else if (i2c->errs & (LS_ERR_TIMEOUT | LS_ERR_TOUT)) {
 			ret = -ETIMEDOUT;
-		else if (i2c->errs & LS_ERR_ARLO)
+		} else if (i2c->errs & LS_ERR_ARLO) {
 			ret = -EAGAIN;
-		else if (i2c->errs & LS_ERR_PEC)
+		} else if (i2c->errs & LS_ERR_PEC) {
 			ret = -EBADMSG;
-		else
+		} else {
 			ret = -EIO;
+		}
 	}
 	writel(U32_MAX, base + LS_I2C_IDR);
 	{
 		int restore_ret = ls_i2c_reenable(i2c);
 
-		if (restore_ret && !ret)
+		if (restore_ret && !ret) {
 			ret = restore_ret;
+		}
 	}
 	i2c->msg = NULL;
 	i2c->msg_num = 0;
 	spin_unlock_irqrestore(&i2c->lock, flags);
 
 	for (i = 0; i < num && i < LS_I2C_MSG_MAX_NUM; i++) {
-		if (i2c->recv_len_total[i])
+		if (i2c->recv_len_total[i]) {
 			msgs[i].len = i2c->recv_len_total[i];
+		}
 	}
 
 	return ret;
@@ -655,12 +684,14 @@ static int ls_i2c_master_xfer(struct i2c_adapter *adap, struct i2c_msg *msgs,
 	int ret;
 	int i;
 
-	if (num <= 0 || num > LS_I2C_MSG_MAX_NUM)
+	if (num <= 0 || num > LS_I2C_MSG_MAX_NUM) {
 		return -EOPNOTSUPP;
+	}
 
 	for (i = 0; i < num; i++) {
-		if (msgs[i].flags & I2C_M_TEN)
+		if (msgs[i].flags & I2C_M_TEN) {
 			return -EOPNOTSUPP;
+		}
 	}
 
 	mutex_lock(&i2c->bus_lock);
@@ -690,42 +721,52 @@ static int ls_i2c_probe(struct platform_device *pdev)
 	int ret;
 
 	i2c = devm_kzalloc(dev, sizeof(*i2c), GFP_KERNEL);
-	if (!i2c)
+	if (!i2c) {
 		return -ENOMEM;
+	}
 	i2c->dev = dev;
 	platform_set_drvdata(pdev, i2c);
 
 	i2c->base = devm_platform_ioremap_resource(pdev, 0);
-	if (IS_ERR(i2c->base))
+	if (IS_ERR(i2c->base)) {
 		return PTR_ERR(i2c->base);
+	}
 
 	i2c->irq = platform_get_irq(pdev, 0);
-	if (i2c->irq < 0)
+	if (i2c->irq < 0) {
 		return i2c->irq;
+	}
 
 	i2c->bus_freq = LS_I2C_DEF_FREQ;
-	if (of_property_read_u32(np, "clock-frequency", &i2c->bus_freq))
+	if (of_property_read_u32(np, "clock-frequency", &i2c->bus_freq)) {
 		of_property_read_u32(np, "bus-frequency", &i2c->bus_freq);
-	if (!i2c->bus_freq)
+	}
+	if (!i2c->bus_freq) {
 		return -EINVAL;
+	}
 
 	i2c->clk = devm_clk_get_enabled(dev, "apb");
-	if (IS_ERR(i2c->clk))
+	if (IS_ERR(i2c->clk)) {
 		return PTR_ERR(i2c->clk);
+	}
 	i2c->clk_freq = clk_get_rate(i2c->clk);
-	if (!i2c->clk_freq)
+	if (!i2c->clk_freq) {
 		return -EINVAL;
+	}
 
 	i2c->rst = devm_reset_control_get_exclusive(dev, "i2c");
-	if (IS_ERR(i2c->rst))
+	if (IS_ERR(i2c->rst)) {
 		return PTR_ERR(i2c->rst);
+	}
 	ret = reset_control_assert(i2c->rst);
-	if (ret)
+	if (ret) {
 		return ret;
+	}
 	udelay(10);
 	ret = reset_control_deassert(i2c->rst);
-	if (ret)
+	if (ret) {
 		return ret;
+	}
 	udelay(10);
 
 	mutex_init(&i2c->bus_lock);
@@ -733,16 +774,18 @@ static int ls_i2c_probe(struct platform_device *pdev)
 	init_completion(&i2c->complete);
 
 	ret = ls_i2c_reenable(i2c);
-	if (ret)
+	if (ret) {
 		return ret;
+	}
 	ls_i2c_timeout_config(i2c);
 	writel(U32_MAX, i2c->base + LS_I2C_IDR);
 	writel(U32_MAX, i2c->base + LS_I2C_ICR);
 
 	ret = devm_request_irq(dev, i2c->irq, ls_i2c_isr, 0,
 			       dev_name(dev), i2c);
-	if (ret)
+	if (ret) {
 		return ret;
+	}
 
 	adap = &i2c->adapter;
 	i2c_set_adapdata(adap, i2c);
@@ -753,8 +796,9 @@ static int ls_i2c_probe(struct platform_device *pdev)
 	snprintf(adap->name, sizeof(adap->name), "Linkedsemi LS2010 I2C adapter");
 
 	ret = devm_i2c_add_adapter(dev, adap);
-	if (ret)
+	if (ret) {
 		return ret;
+	}
 
 	return 0;
 }
