@@ -208,6 +208,12 @@
 		clock-frequency = <100000000>;
 	};
 
+	jtag_clk: jtag-clk {
+		compatible = "fixed-clock";
+		#clock-cells = <0>;
+		clock-frequency = <400000000>;
+	};
+
 	soc {
 		compatible = "simple-bus";
 		interrupt-parent = <&plic>;
@@ -1138,6 +1144,13 @@
 			status = "disabled";
 		};
 
+		jtag_master: jtag-master@130c000 {
+			compatible = "linkedsemi,ls-jtag-master";
+			reg = <0x0 0x0130c000 0x0 0x1000>;
+			clocks = <&jtag_clk>;
+			interrupts = <132 4>;
+			status = "disabled";
+		};
 	};
 
 	ltpi0_bus: ltpi0_bus@2000000 {
