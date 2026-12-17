@@ -104,7 +104,6 @@ struct ls2010_clk_ctrl {
 	void __iomem *base;
 	void __iomem *ana_base;
 	void __iomem *subgate_base;
-	bool emmc_init_done;
 	spinlock_t *lock;
 };
 
@@ -670,17 +669,11 @@ struct ls2010_clk_reg_map {
 	{ .mux_off = (_m), .mux_width = (_mw), \
 	  .div_off = (_d), .div_width = (_dw), \
 	  .cg_off = (_g), .rst_bit = (_r) }
-#define _MDGR_F(_m, _mw, _d, _dw, _g, _r, _f) \
-	{ .mux_off = (_m), .mux_width = (_mw), \
-	  .div_off = (_d), .div_width = (_dw), \
-	  .cg_off = (_g), .rst_bit = (_r), .flags = (_f) }
 #define _MG_P(_g, _r, _p)	{ .cg_off = (_g), .rst_bit = (_r), \
 				  .parent_name = (_p) }
 #define _MDG_P(_d, _dw, _g, _r, _p)	{ .div_off = (_d), .div_width = (_dw), \
 					  .cg_off = (_g), .rst_bit = (_r), \
 					  .parent_name = (_p) }
-#define _MG(_g, _r)		_MG_P(_g, _r, NULL)
-#define _MDG(_d, _dw, _g, _r)	_MDG_P(_d, _dw, _g, _r, NULL)
 #define _MCG(_m, _mw, _g, _r)	_MDGR((_m), (_mw), 0, 0, (_g), (_r))
 #define _NOREG()		_MDGR(0, 0, 0, 0, 0, -1)
 
@@ -1783,6 +1776,8 @@ static struct dentry *ls2010_debugfs_dir;
 #define LS2010_PLL_CTL0_FBDIV_INT_MASK	0xFFF
 #define LS2010_PLL_CTL0_FBDIV_INT_SHIFT	19
 #define LS2010_PLL_CTL0_LOCK		BIT(31)
+#define LS2010_PLL_LOCK_POLL_US	100
+#define LS2010_PLL_LOCK_TIMEOUT_US	10000
 
 #define LS2010_PLL_CTL1_FBDIV_FRA_MASK	0xFFFFFF
 
@@ -2101,7 +2096,9 @@ static int ls2010_pll_set_rate(struct clk_hw *hw, unsigned long rate,
 	writel(ctl0, pll->base + pll->ctl0_off);
 
 	ret = readl_poll_timeout(pll->base + pll->ctl0_off, ctl0,
-				 ctl0 & LS2010_PLL_CTL0_LOCK, 100, 10000);
+				 ctl0 & LS2010_PLL_CTL0_LOCK,
+				 LS2010_PLL_LOCK_POLL_US,
+				 LS2010_PLL_LOCK_TIMEOUT_US);
 	if (ret) {
 		return -ETIMEDOUT;
 	}
