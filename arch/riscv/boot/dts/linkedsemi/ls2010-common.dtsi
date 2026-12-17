@@ -710,8 +710,8 @@
 			clock-names = "core";
 			#address-cells = <3>;
 			#size-cells = <0>;
-			mctp-controller;
 			status = "disabled";
+			mctp-controller;
 		};
 
 		i3c1: i3c@01305000 {

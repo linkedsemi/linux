@@ -63,7 +63,6 @@
 				groups = "FWSPI";
 			};
 
-
 			/* ============================================================
 			 * I2C2-3: GPIOV4-7 (PBCSUD16_WDDNW_3V_Y, DVDD33_SMB0)
 			 * DRV-MISSING
