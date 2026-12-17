@@ -28,7 +28,6 @@
 
 #define LS_PAD_IE_ABCD			0x134
 #define LS_PAD_BIAS_REG			0x1cc
-#define LS_PAD_IE_REG			LS_PAD_IE_ABCD
 #define LS_PAD_OD_REG			0x17c
 #define LS_PAD_SCHMITT_REG		0x280
 #define LS_PAD_SLEW_REG			0x2a4
@@ -46,17 +45,17 @@
 
 #define LS_NUM_PINS		254
 
-#define LS_FUNCN0_BASE			0x20
-#define LS_FUNCN1_BASE			0x44
-#define LS_FUNCN2_BASE			0x68
-#define LS_FUNCN3_BASE			0x88
-#define LS_FUNCN4_BASE			0xa8
+#define LS_FUNC1_BASE			0x20
+#define LS_FUNC2_BASE			0x44
+#define LS_FUNC3_BASE			0x68
+#define LS_FUNC4_BASE			0x88
+#define LS_FUNC5_BASE			0xa8
 
-static const u32 ls_funcN_base[5] = {
-	LS_FUNCN0_BASE, LS_FUNCN1_BASE, LS_FUNCN2_BASE,
-	LS_FUNCN3_BASE, LS_FUNCN4_BASE,
+static const u32 ls_func_base[5] = {
+	LS_FUNC1_BASE, LS_FUNC2_BASE, LS_FUNC3_BASE,
+	LS_FUNC4_BASE, LS_FUNC5_BASE,
 };
-#define LS_FUNC_REG(n, reg_idx)	(ls_funcN_base[(n) - 1] + (reg_idx) * 0x4)
+#define LS_FUNC_REG(n, reg_idx)	(ls_func_base[(n) - 1] + (reg_idx) * 0x4)
 
 #define LS_PAD_REG(type_base, reg_group)	((type_base) + (reg_group) * 0x4)
 
@@ -2804,7 +2803,7 @@ static int ls_pinconf_set_one(struct ls_pinctrl *priv, struct device *dev,
 		break;
 	}
 	case PIN_CONFIG_INPUT_ENABLE:
-		reg = priv->base + LS_PAD_REG(LS_PAD_IE_REG, pad->pad_group);
+		reg = priv->base + LS_PAD_REG(LS_PAD_IE_ABCD, pad->pad_group);
 		val = readl(reg);
 		if (arg) {
 			writel(val | BIT(pad->bit), reg);
@@ -2906,7 +2905,7 @@ static int ls_pinconf_get(struct pinctrl_dev *pctldev, unsigned int pin,
 	}
 	case PIN_CONFIG_INPUT_ENABLE:
 		val = readl(priv->base +
-			    LS_PAD_REG(LS_PAD_IE_REG, pad->pad_group));
+			    LS_PAD_REG(LS_PAD_IE_ABCD, pad->pad_group));
 		arg = (val & BIT(pad->bit)) ? 1 : 0;
 		break;
 	case PIN_CONFIG_DRIVE_OPEN_DRAIN:
