@@ -94,7 +94,6 @@ config PCIE_MMBI_LINKEDSEMI
 config LINKEDSEMI_SYSC
 	tristate
 
-
 endmenu
 
 endif
