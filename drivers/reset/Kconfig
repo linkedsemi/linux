@@ -392,6 +392,15 @@ config RESET_ZYNQMP
 	help
 	  This enables the reset controller driver for Xilinx ZynqMP SoCs.
 
+config RESET_LS2010
+	tristate "Linkedsemi LS2010 reset controller"
+	depends on RESET_CONTROLLER
+	depends on OF && COMMON_CLK
+	select MFD_SYSCON
+	select LINKEDSEMI_SYSC
+	help
+	  Reset controller driver for the Linkedsemi LS2010 SoC.
+
 source "drivers/reset/amlogic/Kconfig"
 source "drivers/reset/starfive/Kconfig"
 source "drivers/reset/sti/Kconfig"

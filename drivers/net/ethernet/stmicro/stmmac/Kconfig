@@ -58,6 +58,14 @@ config DWMAC_GENERIC
 	  platform specific code to function or is using platform
 	  data for setup.
 
+config DWMAC_LS2010
+	tristate "Linkedsemi LS2010 DWMAC glue"
+	depends on STMMAC_PLATFORM
+	depends on OF && HAS_IOMEM
+	select MFD_SYSCON
+	help
+	  DWMAC glue driver for the Linkedsemi LS2010 Ethernet controllers.
+
 config DWMAC_ANARION
 	tristate "Adaptrum Anarion GMAC support"
 	default ARC

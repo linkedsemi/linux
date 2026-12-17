@@ -250,6 +250,14 @@ config MMC_SDHCI_OF_DWCMSHC
 	  If you have a controller with this interface, say Y or M here.
 	  If unsure, say N.
 
+config MMC_SDHCI_OF_DWCMSHC_LS2010
+	tristate "SDHCI OF support for the Linkedsemi LS2010 DWC MSHC"
+	depends on MMC_SDHCI_PLTFM
+	depends on OF && COMMON_CLK
+	select MFD_SYSCON
+	help
+	  SDHCI host driver for the Linkedsemi LS2010 eMMC controller.
+
 config MMC_SDHCI_OF_K1
 	tristate "SDHCI OF support for the SpacemiT K1 SoC"
 	depends on ARCH_SPACEMIT || COMPILE_TEST

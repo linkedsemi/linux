@@ -933,6 +933,7 @@ config GPIO_IDT3243X
 
 endmenu
 
+source "drivers/gpio/linkedsemi/Kconfig"
 menu "Port-mapped I/O GPIO drivers"
 	depends on X86 && HAS_IOPORT # I/O space access
 
