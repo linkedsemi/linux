@@ -35,11 +35,11 @@ properties:
 
   clocks:
     minItems: 6
-    maxItems: 13
+    maxItems: 14
 
   clock-names:
     minItems: 6
-    maxItems: 13
+    maxItems: 14
     items:
       enum:
         - stmmaceth
