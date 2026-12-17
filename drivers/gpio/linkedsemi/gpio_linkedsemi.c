@@ -45,6 +45,7 @@
 #define LS_EXTI_EDBC		0x2c
 #define LS_EXTI_EICFG0		0x30
 #define LS_EXTI_EICFG1		0x34
+#define LS_EXTI_EICFG_FIELD_MASK	GENMASK(3, 0)
 
 #define LS_EXTI_DBC_CNT_MASK	GENMASK(5, 0)
 #define LS_EXTI_DBC_PRE_MASK	GENMASK(23, 8)
@@ -538,8 +539,8 @@ static void ls_exti_set_port(struct ls_gpio *lg, const struct ls_exti_port *p,
 	u32 reg = line < 8 ? LS_EXTI_EICFG0 : LS_EXTI_EICFG1;
 	unsigned int shift = (line & 7) * 4;
 
-	ls_rmw(lg, ls_exti_reg(p->block, reg), 0xfU << shift,
-	       (u32)p->code << shift);
+	ls_rmw(lg, ls_exti_reg(p->block, reg),
+	       LS_EXTI_EICFG_FIELD_MASK << shift, (u32)p->code << shift);
 }
 
 static void ls_exti_set_edges(struct ls_gpio *lg, unsigned int block,
@@ -1321,6 +1322,7 @@ static int ls_irq_get_parents(struct platform_device *pdev, struct ls_gpio *lg)
 
 static int ls_exti_pclk_enable(struct device *dev, struct ls_gpio *lg)
 {
+	unsigned long flags;
 	int ret;
 
 	if (!lg->pinmux) {
@@ -1334,8 +1336,10 @@ static int ls_exti_pclk_enable(struct device *dev, struct ls_gpio *lg)
 				     "EXTI needs linkedsemi,pinmux-syscon\n");
 	}
 
+	spin_lock_irqsave(lg->lock, flags);
 	ret = regmap_update_bits(lg->pinmux, LS_PINMUX_APB_CFG_OFF,
 				 LS_PINMUX_APB_CLK, LS_PINMUX_APB_CLK);
+	spin_unlock_irqrestore(lg->lock, flags);
 	if (ret) {
 		return dev_err_probe(dev, ret,
 				     "failed to enable pin_mux_apb_clk\n");
