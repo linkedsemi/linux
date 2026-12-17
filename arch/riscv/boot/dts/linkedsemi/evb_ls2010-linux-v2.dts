@@ -1,0 +1,229 @@
+// SPDX-License-Identifier: (GPL-2.0 OR MIT)
+/* Copyright (c) 2026 Linkedsemi */
+/* LS2010 EVB Linux/OpenSBI device tree - Kernel only.
+ * SoC hardware comes from ls2010-vendor-common.dtsi (all nodes disabled by default).
+ * This file enables all functional nodes for the running kernel.
+ */
+
+/dts-v1/;
+
+#include "ls2010-vendor-common.dtsi"
+#include "ls2010-flash-layout.dtsi"
+
+/ {
+	model = "LinkedSemi LS2010 EVB";
+
+	chosen {
+		bootargs = "earlycon console=ttyS0,115200 norandmaps no4lvl loglevel=8";
+		stdout-path = &uart12;
+	};
+
+	i3c_clk: i3c-clock {
+		compatible = "fixed-clock";
+		#clock-cells = <0>;
+		clock-frequency = <12500000>;
+	};
+};
+
+/* All functional nodes */
+&otp { status = "okay"; };
+&uart12 { status = "okay"; };
+&gpio0 { status = "okay"; };
+&fwqspi { status = "okay"; };
+&mailbox { status = "okay"; };
+// &vw0 { status = "okay"; };
+// &kcs0 { status = "okay"; };
+// &vuart0 { status = "okay"; };
+// &pcc0 { status = "okay"; };
+// &espi_mmbi0 { status = "okay"; };
+&spi0 { status = "okay"; };
+&spi1 { status = "okay"; };
+&spi2 { status = "okay"; };
+&rtc0 { status = "okay"; };
+&caseopen { status = "okay"; };
+&i2c0 {
+	status = "okay";
+	mctp-controller;
+	ipmb@10 {
+		compatible = "ipmb-dev";
+		reg = <0x10>;
+		i2c-protocol;
+		status = "disabled";
+	};
+
+	ipmi-ipmb@40 {
+		compatible = "ipmi-ipmb";
+		device_type = "ipmi";
+		reg = <0x40>;
+		bmcaddr = /bits/ 8 <0x20>;
+		retry-time = <250>;
+		max-retries = <1>;
+	};
+
+	mctp@30 {
+		compatible = "mctp-i2c-controller";
+		reg = <(0x30 | I2C_OWN_SLAVE_ADDRESS)>;
+		status = "disabled";
+	};
+	eeprom@50 {
+		compatible = "atmel,24c32";
+		reg = <0x50>;
+		pagesize = <32>;
+	};
+};
+&i2c1 {
+	status = "okay";
+	eeprom@50 {
+		compatible = "atmel,24c32";
+		reg = <0x50>;
+		pagesize = <32>;
+	};
+};
+&i2c2 {
+	status = "okay";
+	eeprom@50 {
+		compatible = "atmel,24c32";
+		reg = <0x50>;
+		pagesize = <32>;
+	};
+};
+&i2c3 {
+	status = "okay";
+	eeprom@50 {
+		compatible = "atmel,24c32";
+		reg = <0x50>;
+		pagesize = <32>;
+	};
+};
+&i2c4 {
+	status = "okay";
+	eeprom@50 {
+		compatible = "atmel,24c32";
+		reg = <0x50>;
+		pagesize = <32>;
+	};
+};
+&i2c5 {
+	status = "okay";
+	eeprom@50 {
+		compatible = "atmel,24c32";
+		reg = <0x50>;
+		pagesize = <32>;
+	};
+	pmbus@58 { compatible = "pmbus"; reg = <0x58>; };
+	pmbus@59 { compatible = "pmbus"; reg = <0x59>; };
+	pmbus@5a { compatible = "pmbus"; reg = <0x5a>; };
+	pmbus@5b { compatible = "pmbus"; reg = <0x5b>; };
+};
+&i2c6 {
+	status = "okay";
+	eeprom@50 {
+		compatible = "atmel,24c32";
+		reg = <0x50>;
+		pagesize = <32>;
+	};
+};
+&i2c7 {
+	status = "disabled";
+	eeprom@50 {
+		compatible = "atmel,24c32";
+		reg = <0x50>;
+		pagesize = <32>;
+	};
+};
+&i2c8 {
+	status = "okay";
+	eeprom@50 {
+		compatible = "atmel,24c32";
+		reg = <0x50>;
+		pagesize = <32>;
+	};
+};
+&i2c9 {
+	status = "okay";
+	eeprom@50 {
+		compatible = "atmel,24c32";
+		reg = <0x50>;
+		pagesize = <32>;
+	};
+	expander@20 {
+		compatible = "nxp,pca9554";
+		reg = <0x20>;
+		gpio-controller;
+		#gpio-cells = <2>;
+	};
+};
+&i2c10 {
+	status = "okay";
+	eeprom@50 {
+		compatible = "atmel,24c32";
+		reg = <0x50>;
+		pagesize = <32>;
+	};
+};
+&i2c11 {
+	status = "okay";
+	eeprom@50 {
+		compatible = "atmel,24c32";
+		reg = <0x50>;
+		pagesize = <32>;
+	};
+};
+&i2c12 {
+	status = "okay";
+	temperature-sensor@48 {
+		compatible = "nxp,p3t1750";
+		reg = <0x48>;
+	};
+};
+&i2c13 {
+	status = "okay";
+	temperature-sensor@48 {
+		compatible = "nxp,p3t1750";
+		reg = <0x48>;
+	};
+};
+&i2c14 {
+	status = "okay";
+	temperature-sensor@48 {
+		compatible = "nxp,p3t1750";
+		reg = <0x48>;
+	};
+};
+&i2c15 {
+	status = "okay";
+	temperature-sensor@48 {
+		compatible = "nxp,p3t1750";
+		reg = <0x48>;
+	};
+};
+&i3c0 {
+	status = "okay";
+	mctp-controller;
+};
+&i3c1 { status = "okay"; };
+&i3c2 { status = "okay"; };
+&i3c3 { status = "okay"; };
+&i3c4 { status = "okay"; };
+&i3c5 { status = "okay"; };
+&i3c6 { status = "okay"; };
+&i3c7 { status = "okay"; };
+&i3c8 { status = "okay"; };
+&i3c9 { status = "okay"; };
+&i3c10 { status = "okay"; };
+&i3c11 { status = "okay"; };
+&i3c12 { status = "okay"; };
+&i3c13 { status = "okay"; };
+&i3c14 { status = "okay"; };
+&i3c15 { status = "okay"; };
+&sgmii0 { status = "okay"; };
+&mac0 { status = "okay"; };
+// &xhci0 { status = "okay"; };
+&emmc { status = "okay"; };
+&adc0 { status = "okay"; };
+&adc1 { status = "okay"; };
+&adc2 { status = "okay"; };
+// &ls_mmbi { status = "okay"; };
+&peci0 { status = "okay"; };
+&trng0 { status = "okay"; };
+/* PECI1 is not brought out to any physical ball; keep disabled */
