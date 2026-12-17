@@ -667,9 +667,10 @@ static void dwcmshc_ls_postinit(struct sdhci_host *host,
 				struct dwcmshc_priv *dwc_priv)
 {
 	struct device *dev = mmc_dev(host->mmc);
+	struct linkedsemi_priv *priv = dwc_priv->priv;
 	u32 max_hz;
 
-	if (!dwc_priv->priv || !dwc_priv->priv->pipe)
+	if (!priv || !priv->pipe)
 		return;
 
 	if (device_property_read_u32(dev, "max-frequency", &max_hz)) {

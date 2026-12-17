@@ -28,11 +28,11 @@ struct linkedsemi_sysc_ref {
 
 static DEFINE_MUTEX(linkedsemi_sysc_mutex);
 static struct linkedsemi_sysc_map linkedsemi_sysc_maps[LINKEDSEMI_SYSC_MAX_MAPS];
-static DEFINE_SPINLOCK(linkedsemi_sysc_lock);
+static DEFINE_SPINLOCK(linkedsemi_sysc_spinlock);
 
 spinlock_t *linkedsemi_sysc_lock(void)
 {
-	return &linkedsemi_sysc_lock;
+	return &linkedsemi_sysc_spinlock;
 }
 EXPORT_SYMBOL_GPL(linkedsemi_sysc_lock);
 
