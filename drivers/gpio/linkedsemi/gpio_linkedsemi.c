@@ -29,7 +29,6 @@
 #define LS_INTR_SEL		0x2d0
 #define LS_INTR0_MSK_BASE	0x2d4
 #define LS_INTR0_CLR_BASE	0x31c
-#define LS_INTR0_RAW_BASE	0x364
 #define LS_INTR0_STT_BASE	0x3ac
 
 #define LS_INTR1_MSK_BASE	0x3f4
@@ -39,12 +38,9 @@
 #define LS_EXTI_EIDR		0x04
 #define LS_EXTI_EIVS		0x08
 #define LS_EXTI_ERIF		0x0c
-#define LS_EXTI_EIFM		0x10
 #define LS_EXTI_EICR		0x14
 #define LS_EXTI_ERTS		0x18
 #define LS_EXTI_EFTS		0x1c
-#define LS_EXTI_ESWI		0x20
-#define LS_EXTI_EDTE		0x24
 #define LS_EXTI_EDB		0x28
 #define LS_EXTI_EDBC		0x2c
 #define LS_EXTI_EICFG0		0x30
@@ -62,6 +58,8 @@
 
 #define LS_EXTI_NR_LINES	16
 #define LS_EXTI_NR_BLOCKS	4
+#define LS_EXTI0_BASE		0xf00
+#define LS_EXTI_BLOCK_STRIDE	0x100
 
 #define LS_EXTI_LINE_MASK	GENMASK(19, 0)
 
@@ -319,10 +317,10 @@ struct ls_exti_block {
 };
 
 static const struct ls_exti_block ls_exti_blocks[LS_EXTI_NR_BLOCKS] = {
-	{ 0xf00, "exti0" },
-	{ 0xe00, "exti1" },
-	{ 0xd00, "exti2" },
-	{ 0xc00, "exti3" },
+	{ LS_EXTI0_BASE, "exti0" },
+	{ LS_EXTI0_BASE - LS_EXTI_BLOCK_STRIDE, "exti1" },
+	{ LS_EXTI0_BASE - 2 * LS_EXTI_BLOCK_STRIDE, "exti2" },
+	{ LS_EXTI0_BASE - 3 * LS_EXTI_BLOCK_STRIDE, "exti3" },
 };
 
 struct ls_exti_port {
@@ -1439,10 +1437,10 @@ static int ls_gpio_probe(struct platform_device *pdev)
 	for (i = 0; i < LS_INTR0_NR_REGS; i++) {
 		ls_write(lg, LS_INTR1_MSK_BASE + i * LS_GRP_STRIDE, 0);
 		ls_write(lg, LS_INTR1_CLR_BASE + i * LS_GRP_STRIDE,
-			 0xffffffff);
+			 GENMASK(31, 0));
 		ls_write(lg, LS_INTR0_MSK_BASE + i * LS_GRP_STRIDE, 0);
 		ls_write(lg, LS_INTR0_CLR_BASE + i * LS_GRP_STRIDE,
-			 0xffffffff);
+			 GENMASK(31, 0));
 	}
 
 	ls_exti_reset(lg);
