@@ -3,5 +3,6 @@ config CLK_LS2010
 	tristate "LinkedSemi LS2010 clock driver"
 	depends on ARCH_LINKEDSEMI || COMPILE_TEST
 	depends on OF
+	select LINKEDSEMI_SYSC
 	help
 	  Clock driver for the LinkedSemi LS2010 SoC.

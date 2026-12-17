@@ -1348,6 +1348,10 @@ static const struct of_device_id sdhci_dwcmshc_dt_ids[] = {
 		.data = &sdhci_dwcmshc_pdata,
 	},
 	{
+		.compatible = "linkedsemi,dwcmshc-sdhci",
+		.data = &sdhci_dwcmshc_pdata,
+	},
+	{
 		.compatible = "sophgo,cv1800b-dwcmshc",
 		.data = &sdhci_dwcmshc_cv18xx_pdata,
 	},
@@ -1387,7 +1391,7 @@ static int dwcmshc_probe(struct platform_device *pdev)
 	const struct dwcmshc_pltfm_data *pltfm_data;
 	int err;
 	u32 extra, caps;
-	bool bus_clk_enabled = false;
+
 	pltfm_data = device_get_match_data(&pdev->dev);
 	if (!pltfm_data) {
 		dev_err(&pdev->dev, "Error: No device match data found\n");
@@ -1420,21 +1424,9 @@ static int dwcmshc_probe(struct platform_device *pdev)
 		if (err)
 			return err;
 
-		priv->bus_clk = devm_clk_get_optional(dev, "bus");
-		if (IS_ERR(priv->bus_clk)) {
-			err = PTR_ERR(priv->bus_clk);
-			priv->bus_clk = NULL;
-			dev_err(dev, "failed to get bus clk: %d\n", err);
-			goto err_clk;
-		}
-		if (priv->bus_clk) {
-			err = clk_prepare_enable(priv->bus_clk);
-			if (err) {
-				dev_err(dev, "failed to enable bus clk: %d\n", err);
-				goto err_clk;
-			}
-			bus_clk_enabled = true;
-		}
+		priv->bus_clk = devm_clk_get(dev, "bus");
+		if (!IS_ERR(priv->bus_clk))
+			clk_prepare_enable(priv->bus_clk);
 	}
 
 	err = mmc_of_parse(host->mmc);
@@ -1501,8 +1493,7 @@ err_rpm:
 	pm_runtime_put_noidle(dev);
 err_clk:
 	clk_disable_unprepare(pltfm_host->clk);
-	if (bus_clk_enabled)
-		clk_disable_unprepare(priv->bus_clk);
+	clk_disable_unprepare(priv->bus_clk);
 	clk_bulk_disable_unprepare(priv->num_other_clks, priv->other_clks);
 	return err;
 }
@@ -1533,8 +1524,7 @@ static void dwcmshc_remove(struct platform_device *pdev)
 	dwcmshc_disable_card_clk(host);
 
 	clk_disable_unprepare(pltfm_host->clk);
-	if (priv->bus_clk)
-		clk_disable_unprepare(priv->bus_clk);
+	clk_disable_unprepare(priv->bus_clk);
 	clk_bulk_disable_unprepare(priv->num_other_clks, priv->other_clks);
 }
 
@@ -1558,8 +1548,9 @@ static int dwcmshc_suspend(struct device *dev)
 		return ret;
 
 	clk_disable_unprepare(pltfm_host->clk);
-	if (priv->bus_clk)
+	if (!IS_ERR(priv->bus_clk))
 		clk_disable_unprepare(priv->bus_clk);
+
 	clk_bulk_disable_unprepare(priv->num_other_clks, priv->other_clks);
 
 	return ret;
@@ -1576,7 +1567,7 @@ static int dwcmshc_resume(struct device *dev)
 	if (ret)
 		return ret;
 
-	if (priv->bus_clk) {
+	if (!IS_ERR(priv->bus_clk)) {
 		ret = clk_prepare_enable(priv->bus_clk);
 		if (ret)
 			goto disable_clk;
@@ -1601,7 +1592,7 @@ static int dwcmshc_resume(struct device *dev)
 disable_other_clks:
 	clk_bulk_disable_unprepare(priv->num_other_clks, priv->other_clks);
 disable_bus_clk:
-	if (priv->bus_clk)
+	if (!IS_ERR(priv->bus_clk))
 		clk_disable_unprepare(priv->bus_clk);
 disable_clk:
 	clk_disable_unprepare(pltfm_host->clk);

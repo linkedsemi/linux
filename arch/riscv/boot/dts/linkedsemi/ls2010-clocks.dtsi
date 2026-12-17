@@ -1,86 +1,43 @@
 // SPDX-License-Identifier: (GPL-2.0 OR MIT)
 /* Copyright (c) 2026 Linkedsemi */
-
-#include <dt-bindings/clock/linkedsemi,ls2010.h>
+/* LS2010 SoC clock providers — one node per sys_cfg register block
+ * (except CPU1_SYS_CFG 0x60500000, which is exposed as the cpu1_sys
+ * syscon instead).
+ * P1 stage: read-only fixed-rate reporting (clk-ls2010.c).
+ * Included by ls2010-common.dtsi; the /soc block merges with the one in
+ * ls2010-common.dtsi, so the clock-controller nodes stay children of the
+ * soc simple-bus and their labels remain visible to consumers in the same
+ * compilation unit.
+ */
 
 / {
-	clk_xtal_25m: xtal-25m {
-		compatible = "fixed-clock";
-		#clock-cells = <0>;
-		clock-frequency = <25000000>;
-		clock-output-names = "clk_xtal_25m";
-	};
-
 	soc {
-		ana_top_crg: ana-top-crg@a0002000 {
-			compatible = "syscon";
-			reg = <0x0 0xa0002000 0x0 0x1000>;
-		};
-
 		clk_cpu0: clock-controller@1300000 {
 			compatible = "linkedsemi,ls2010-cpu0-clk";
+			reg = <0x0 0x01300000 0x0 0x1000>;
 			#clock-cells = <1>;
-			linkedsemi,cpu0-sys = <&cpu0_sys>;
-			linkedsemi,ana-sys = <&ana_top_crg>;
-		};
-
-		clk_cpu1: clock-controller@60500000 {
-			compatible = "linkedsemi,ls2010-cpu1-clk";
-			#clock-cells = <1>;
-			linkedsemi,cpu1-sys = <&cpu1_sys>;
-			linkedsemi,aggr-sys = <&cpu0_sys>;
+			#reset-cells = <1>;
 		};
 
 		clk_ddr: clock-controller@a4020000 {
 			compatible = "linkedsemi,ls2010-ddr-clk";
+			reg = <0x0 0xa4020000 0x0 0x1000>;
 			#clock-cells = <1>;
-			linkedsemi,ddr-sys = <&ddr_sys>;
-			linkedsemi,aggr-sys = <&cpu1_sys>;
+			#reset-cells = <1>;
 		};
 
 		clk_periph: clock-controller@96000000 {
 			compatible = "linkedsemi,ls2010-periph-clk";
+			reg = <0x0 0x96000000 0x0 0x1000>;
 			#clock-cells = <1>;
-			linkedsemi,periph-sys = <&periph_sys>;
-			linkedsemi,aggr-sys = <&cpu1_sys>;
+			#reset-cells = <1>;
 		};
 
 		clk_pipe: clock-controller@90928000 {
 			compatible = "linkedsemi,ls2010-pipe-clk";
+			reg = <0x0 0x90928000 0x0 0x1000>;
 			#clock-cells = <1>;
-			linkedsemi,pipe-sys = <&pipe_syscon>;
-			linkedsemi,aggr-sys = <&cpu1_sys>;
-		};
-
-		rst_cpu0: reset-controller@1300000 {
-			compatible = "linkedsemi,ls2010-cpu0-reset";
 			#reset-cells = <1>;
-			linkedsemi,cpu0-sys = <&cpu0_sys>;
-		};
-
-		rst_cpu1: reset-controller@60500000 {
-			compatible = "linkedsemi,ls2010-cpu1-reset";
-			#reset-cells = <1>;
-			linkedsemi,cpu1-sys = <&cpu1_sys>;
-		};
-
-		rst_ddr: reset-controller@a4020000 {
-			compatible = "linkedsemi,ls2010-ddr-reset";
-			#reset-cells = <1>;
-			linkedsemi,ddr-sys = <&ddr_sys>;
-		};
-
-		rst_periph: reset-controller@96000000 {
-			compatible = "linkedsemi,ls2010-periph-reset";
-			#reset-cells = <1>;
-			linkedsemi,periph-sys = <&periph_sys>;
-		};
-
-		rst_pipe: reset-controller@90928000 {
-			compatible = "linkedsemi,ls2010-pipe-reset";
-			#reset-cells = <1>;
-			linkedsemi,pipe-sys = <&pipe_syscon>;
-			linkedsemi,aggr-sys = <&cpu1_sys>;
 		};
 	};
 };

@@ -907,8 +907,6 @@ patternProperties:
     description: Lincoln Technology Solutions
   "^lineartechnology,.*":
     description: Linear Technology
-  "^linkedsemi,.*":
-    description: Linkedsemi Technology Co., Ltd
   "^linksprite,.*":
     description: LinkSprite Technologies, Inc.
   "^linksys,.*":

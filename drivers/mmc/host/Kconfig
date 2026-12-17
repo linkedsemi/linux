@@ -249,17 +249,6 @@ config MMC_SDHCI_OF_DWCMSHC
 	  support.
 	  If you have a controller with this interface, say Y or M here.
 	  If unsure, say N.
-config MMC_SDHCI_OF_DWCMSHC_LS2010
-	tristate "SDHCI OF support for the Linkedsemi LS2010 DWC MSHC"
-	depends on MMC_SDHCI_PLTFM
-	depends on OF
-	depends on COMMON_CLK
-	select MMC_CQHCI
-	help
-	  This selects the Linkedsemi LS2010 glue layer for the Synopsys
-	  DesignWare Cores Mobile Storage Controller.
-	  If you have a controller with this interface, say Y or M here.
-	  If unsure, say N.
 
 config MMC_SDHCI_OF_K1
 	tristate "SDHCI OF support for the SpacemiT K1 SoC"

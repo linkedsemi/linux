@@ -4,5 +4,6 @@ config GPIO_LINKEDSEMI
 	depends on OF_GPIO
 	depends on ARCH_LINKEDSEMI || COMPILE_TEST
 	select GPIOLIB_IRQCHIP
+	select LINKEDSEMI_SYSC
 	help
 	  Say yes here to support GPIO on the LinkedSemi LS2010 SoC.
