@@ -1503,7 +1503,6 @@ static int dwc3_core_stop(struct ls_vhub *vhub)
     reg &= ~DWC3_DCTL_RUN_STOP;
     vhub_writel(vhub->regs, DWC3_DCTL, reg);
 
-    /* wait for controller to halt before tearing down event buffer */
     do {
         reg = vhub_readl(vhub->regs, DWC3_DSTS);
         if (reg & DWC3_DSTS_DEVCTRLHLT)
@@ -1516,45 +1515,18 @@ static int dwc3_core_stop(struct ls_vhub *vhub)
 
 static int dwc3_phy_setup(struct ls_vhub *vhub)
 {
-    /* setup vendor specific phy */
-#define REG_CTRL   0x00
-#define REG_CFG    0x04
-#define REG_STATUS 0x0c
-
-    /* TODO: dts */
-    void __iomem *hw_base = devm_ioremap(&vhub->pdev->dev, 0x96000000, 0x100);
-    if (!hw_base)
-        return -ENOMEM;
-
-    u32 val = readl(hw_base + REG_STATUS);
-    val |= BIT(2);
-    writel(val, hw_base + REG_STATUS);
-    writel(0xf5,  hw_base + REG_CTRL);
-    writel(0x301, hw_base + REG_CFG);
-
     return 0;
 }
 
 static int dwc3_phy_init(struct ls_vhub *vhub)
 {
-    /* high-speed, slelect ulpi */
-    vhub_writel(vhub->regs, DWC3_GUSB2PHYCFG(0), 0x40003817);
-    // vhub_writel(vhub->regs, DWC3_GUSB2PHYCFG(0), 0x40002407); // utmi
+    vhub_writel(vhub->regs, DWC3_GUSB2PHYCFG(0), 0x40002407); // utmi
 
     return 0;
 }
 
 static int dwc3_clk_setup(struct ls_vhub *vhub)
 {
-    int ret = 0;
-    /* zynq */
-    vhub->clk = devm_clk_get_optional(&vhub->pdev->dev, "vhub-clk");
-    ret = clk_prepare_enable(vhub->clk);
-    if (ret) {
-        dev_err(&vhub->pdev->dev, "Failed to enable vhub-clk, %d\n", ret);
-        return ret;
-    }
-
     return 0;
 }
 

@@ -86,8 +86,10 @@
 
 /* I3C0: L0/L1 (HVI3C, 3.3V) loopback target */
 &sgmii0 { status = "okay"; };
-// &xhci0 { status = "okay"; };
+// &usb30 { status = "okay"; };
 // &emmc { status = "okay"; };
+// &vhub0 { status = "okay"; };
+// &usb20 { status = "okay"; };
 &adc0 { status = "okay"; };
 &adc1 { status = "okay"; };
 &adc2 { status = "okay"; };
