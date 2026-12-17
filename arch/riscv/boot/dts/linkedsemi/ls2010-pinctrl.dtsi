@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: (GPL-2.0 OR MIT)
 /* Copyright (c) 2026 Linkedsemi */
-/* LS2010 pin controller node - split out of ls2010-common.dtsi so the
+/* LS2010 pin controller node — split out of ls2010-common.dtsi so the
  * SoC pin mux (linkedsemi,ls2010-pinctrl, driving the <&pinctrl> pinctrl-*
  * consumers of the i2c / spi / uart clients) lives in one self-contained
  * file, matching the upstream Linux per-SoC pinctrl-dtsi convention
@@ -53,7 +53,7 @@
 
 			/*
 			 * FWSPI (fwqspi, at 0x61000000) mux-only state.  Group /
-			 * function names are uppercase "FWSPI", matching the
+			 * function names are uppercase "FWSPI" — matching the
 			 * pinctrl driver data table (ls2010_functions[]), which the
 			 * table declares for the FWSPI group used by the U-Boot
 			 * designware_spi fwqspi probe path.
@@ -349,7 +349,7 @@
 
 			/* ============================================================
 			 * RGMII0: GPIOR0-7 / GPIOS0-5 (PBCSUD16_WDDNW_3V_Y,
-			 *           DVDD33_RGMI0) - DRV-MISSING
+			 *           DVDD33_RGMI0) — DRV-MISSING
 			 * 12 RGMII signal pins + MDC0 + MDIO0 = 14 pins.
 			 * ============================================================ */
 			rgmii0_default: rgmii0-default-state {
@@ -365,7 +365,7 @@
 
 			/* ============================================================
 			 * RGMII1: GPIOT0-7 / GPIOU0-5 (PBCSUD16_WDDNW_3V_Y,
-			 *           DVDD33_RGMI1) - DRV-MISSING
+			 *           DVDD33_RGMI1) — DRV-MISSING
 			 * 12 RGMII signal pins + MDC1 + MDIO1 = 14 pins.
 			 * Pins also carry SGPM1 and UART TXD3/RXD3 alt functions.
 			 * ============================================================ */
@@ -395,7 +395,7 @@
 
 			/* ============================================================
 			 * eMMC: GPIOA / GPIOEE / GPIOFF (PRWHSWCDGSD_H EMMC pad,
-			 *        DVDD33_EMMC) - DRV-MISSING
+			 *        DVDD33_EMMC) — DRV-MISSING
 			 * cmd + clk + dat0-7 + cdn = 11 groups.
 			 * GPIOA is shared with SD0 via different funcN.
 			 * ============================================================ */
@@ -660,7 +660,7 @@
 
 			/* ============================================================
 			 * VGA HSYNC/VSYNC: GPIOS6-7 (PBCSUD16_WDDNW_3V_Y,
-			 *                  DVDD33_RGMI0/BMC) - DRV-MISSING
+			 *                  DVDD33_RGMI0/BMC) — DRV-MISSING
 			 * Only 2 GPIO-muxed pins; the other 4 VGA pins (DAC) are
 			 * pure analog and do not go through pinctrl.
 			 * ============================================================ */
@@ -733,6 +733,7 @@
 			/* ============================================================
 			 * MDIO2/MDC2: GPIOQ0-1 (PBCSUD16_WDDNW_3V_Y, DVDD33_BMC/FSPI)
 			 * DRV-MISSING
+			 * Shares GPIOQ0-1 with JTAGMS via different funcN.
 			 * ============================================================ */
 			mdio2_default: mdio2-default-state {
 				function = "mdio2";
@@ -741,7 +742,7 @@
 
 			/*
 			 * Summary:
-			 *   DRV-EXISTS: i2c0-1, spi0, fwspi,
+			 *   DRV-EXISTS: i2c0-1, spi0, fwspi, jtagms(gpio/mjtag),
 			 *               ip_uart0-15 (except 12)
 			 *   DRV-MISSING: i2c2-15, i3c_hv0-3, i3c4-15,
 			 *                rgmii0-1, espi0, emmc, sd0, spi1-2,

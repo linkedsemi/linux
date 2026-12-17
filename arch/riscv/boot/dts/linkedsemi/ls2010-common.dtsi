@@ -908,27 +908,8 @@
 			bus-width = <8>;
 			non-removable;
 			cap-mmc-highspeed;
-			/* Every card clock comes from the PIPE_SYS divider
-			 * (200 MHz CPLL divided by the register value plus
-			 * one); the SDHCI divider is bypassed.  The ceiling is
-			 * the 50 MHz eMMC high-speed SDR rate, with no HS200.
-			 */
 			max-frequency = <50000000>;
-			/* The two cells are the 64 bit property in big endian
-			 * order: the low cell masks CAPABILITIES, the high cell
-			 * masks CAPABILITIES_1.  SDMA (22), ADMA1 (20), the
-			 * 64 bit modes (28, 27) and CAPABILITIES_1 bit 1
-			 * (SDR104) stay masked, ADMA2 (19) is left enabled:
-			 * the host reports only a 10 MHz base clock and every
-			 * card clock comes from the PIPE_SYS divider, so the
-			 * 64 bit paths buy nothing.  ADMA2 with 32 bit
-			 * descriptors stays enabled.
-			 */
 			sdhci-caps-mask = <0x00000002 0x18500000>;
-			/* PIPE_SYS holds the divider and the delay line that
-			 * generate the card clock (offset 0x80 tx divider,
-			 * 0x144/0x148 delay line, 200 MHz CPLL source).
-			 */
 			linkedsemi,pipe-sys = <&pipe_syscon>;
 			vqmmc-supply = <&emmc_vqmmc>;
 			linkedsemi,io-fixed-1v8;
