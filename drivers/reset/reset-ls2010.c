@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: GPL-2.0-only
-#include <linux/io.h>
+#include <linux/bits.h>
+#include <linux/clk.h>
+#include <linux/linkedsemi/sysc.h>
+#include <linux/mfd/syscon.h>
 #include <linux/module.h>
 #include <linux/of.h>
-#include <linux/of_address.h>
-#include <linux/of_platform.h>
 #include <linux/platform_device.h>
+#include <linux/regmap.h>
 #include <linux/reset-controller.h>
+#include <linux/spinlock.h>
 
 struct ls2010_reset_domain {
 	const char *name;
@@ -18,11 +21,14 @@ struct ls2010_reset_domain {
 	u32 pair_count;
 	u32 nr_resets;
 };
+
 struct ls2010_reset {
 	struct reset_controller_dev rcdev;
 	const struct ls2010_reset_domain *domain;
-	void __iomem *base;
-	void __iomem *base_top;
+	struct regmap *base;
+	struct regmap *base_top;
+	struct clk *clk;
+	spinlock_t *lock;
 	u32 rst_off;
 	u32 rst_mask;
 	u32 pair_set_off;
@@ -32,9 +38,16 @@ struct ls2010_reset {
 	u32 pair_count;
 };
 
+struct ls2010_reset_reg {
+	struct regmap *map;
+	u32 off;
+	u32 clr_off;
+	u32 bit;
+	bool pair;
+};
+
 #define LS2010_PIPE_RESET_AXI_TOP	23
 #define LS2010_PIPE_RESET_AHB_TOP	24
-#define LS2010_PIPE_RESET_NR		25
 
 static const struct ls2010_reset_domain ls2010_cpu0_reset_data = {
 	.name = "cpu0",
@@ -87,100 +100,106 @@ static inline struct ls2010_reset *to_ls2010_reset(struct reset_controller_dev *
 }
 
 static int ls2010_reset_resolve(struct ls2010_reset *rst, unsigned long id,
-				void __iomem **base, u32 *off, u32 *clr_off,
-				u32 *bit)
+				struct ls2010_reset_reg *reg)
 {
 	if (rst->domain == &ls2010_pipe_reset_data &&
 	    id == LS2010_PIPE_RESET_AXI_TOP) {
 		if (!rst->base_top)
 			return -EINVAL;
-		*base = rst->base_top;
-		*off = 0xac;
-		*clr_off = 0xac;
-		*bit = BIT(5);
+		reg->map = rst->base_top;
+		reg->off = 0xac;
+		reg->clr_off = 0xac;
+		reg->bit = BIT(5);
+		reg->pair = false;
 		return 0;
 	}
 	if (rst->domain == &ls2010_pipe_reset_data &&
 	    id == LS2010_PIPE_RESET_AHB_TOP) {
 		if (!rst->base_top)
 			return -EINVAL;
-		*base = rst->base_top;
-		*off = 0xbc;
-		*clr_off = 0xbc;
-		*bit = BIT(1);
+		reg->map = rst->base_top;
+		reg->off = 0xbc;
+		reg->clr_off = 0xbc;
+		reg->bit = BIT(1);
+		reg->pair = false;
 		return 0;
 	}
 	if (rst->pair_count && id >= rst->pair_id_base &&
 	    id < rst->pair_id_base + rst->pair_count) {
-		*base = rst->base;
-		*off = rst->pair_set_off;
-		*clr_off = rst->pair_clr_off;
-		*bit = BIT(rst->pair_bit_base + id - rst->pair_id_base);
+		reg->map = rst->base;
+		reg->off = rst->pair_set_off;
+		reg->clr_off = rst->pair_clr_off;
+		reg->bit = BIT(rst->pair_bit_base + id - rst->pair_id_base);
+		reg->pair = true;
 		return 0;
 	}
 	if (id >= BITS_PER_TYPE(rst->rst_mask) || !(rst->rst_mask & BIT(id)))
 		return -EINVAL;
-	*base = rst->base;
-	*off = rst->rst_off;
-	*clr_off = rst->rst_off;
-	*bit = BIT(id);
+	reg->map = rst->base;
+	reg->off = rst->rst_off;
+	reg->clr_off = rst->rst_off;
+	reg->bit = BIT(id);
+	reg->pair = false;
 	return 0;
 }
 
 static int ls2010_reset_assert(struct reset_controller_dev *rcdev, unsigned long id)
 {
 	struct ls2010_reset *rst = to_ls2010_reset(rcdev);
-	void __iomem *base;
-	u32 off, clr_off, bit, val;
+	struct ls2010_reset_reg reg;
+	unsigned long flags;
 	int ret;
 
-	ret = ls2010_reset_resolve(rst, id, &base, &off, &clr_off, &bit);
+	ret = ls2010_reset_resolve(rst, id, &reg);
 	if (ret)
 		return ret;
-	if (clr_off != off) {
-		writel(bit, base + clr_off);
-		return 0;
+
+	spin_lock_irqsave(rst->lock, flags);
+	if (reg.pair) {
+		ret = regmap_write(reg.map, reg.clr_off, reg.bit);
+	} else {
+		ret = regmap_update_bits(reg.map, reg.off, reg.bit, 0);
 	}
-	val = readl(base + off);
-	val &= ~bit;
-	writel(val, base + off);
-	return 0;
+	spin_unlock_irqrestore(rst->lock, flags);
+	return ret;
 }
 
 static int ls2010_reset_deassert(struct reset_controller_dev *rcdev, unsigned long id)
 {
 	struct ls2010_reset *rst = to_ls2010_reset(rcdev);
-	void __iomem *base;
-	u32 off, clr_off, bit, val;
+	struct ls2010_reset_reg reg;
+	unsigned long flags;
 	int ret;
 
-	ret = ls2010_reset_resolve(rst, id, &base, &off, &clr_off, &bit);
+	ret = ls2010_reset_resolve(rst, id, &reg);
 	if (ret)
 		return ret;
-	if (clr_off != off) {
-		writel(bit, base + off);
-		return 0;
+
+	spin_lock_irqsave(rst->lock, flags);
+	if (reg.pair) {
+		ret = regmap_write(reg.map, reg.off, reg.bit);
+	} else {
+		ret = regmap_update_bits(reg.map, reg.off, reg.bit, reg.bit);
 	}
-	val = readl(base + off);
-	val |= bit;
-	writel(val, base + off);
-	return 0;
+	spin_unlock_irqrestore(rst->lock, flags);
+	return ret;
 }
 
 static int ls2010_reset_status(struct reset_controller_dev *rcdev, unsigned long id)
 {
 	struct ls2010_reset *rst = to_ls2010_reset(rcdev);
-	void __iomem *base;
-	u32 off, clr_off, bit, val;
+	struct ls2010_reset_reg reg;
+	u32 val;
 	int ret;
 
-	ret = ls2010_reset_resolve(rst, id, &base, &off, &clr_off, &bit);
+	ret = ls2010_reset_resolve(rst, id, &reg);
 	if (ret)
 		return ret;
-	if (clr_off != off)
-		return -EOPNOTSUPP;
-	val = readl(base + off);
-	return !(val & bit);
+
+	ret = regmap_read(reg.map, reg.off, &val);
+	if (ret)
+		return ret;
+	return !(val & reg.bit);
 }
 
 static const struct reset_control_ops ls2010_reset_ops = {
@@ -189,30 +208,18 @@ static const struct reset_control_ops ls2010_reset_ops = {
 	.status = ls2010_reset_status,
 };
 
-static void __iomem *ls2010_reset_map(struct device *dev, const char *prop)
+static void ls2010_reset_clk_disable(void *data)
 {
-	struct device_node *np;
-	struct resource res;
-	void __iomem *base;
-	int ret;
-
-	np = of_parse_phandle(dev->of_node, prop, 0);
-	if (!np)
-		return ERR_PTR(-ENODEV);
-	ret = of_address_to_resource(np, 0, &res);
-	of_node_put(np);
-	if (ret)
-		return ERR_PTR(ret);
-	base = devm_ioremap(dev, res.start, resource_size(&res));
-	return base ? base : ERR_PTR(-ENOMEM);
+	clk_disable_unprepare(data);
 }
 
 static int ls2010_reset_probe(struct platform_device *pdev)
 {
 	const struct ls2010_reset_domain *domain;
 	struct ls2010_reset *rst;
-
 	const char *sys_prop;
+	int ret;
+
 	domain = device_get_match_data(&pdev->dev);
 	if (!domain)
 		return -ENODEV;
@@ -231,16 +238,36 @@ static int ls2010_reset_probe(struct platform_device *pdev)
 		sys_prop = "linkedsemi,periph-sys";
 	else
 		sys_prop = "linkedsemi,pipe-sys";
-	rst->base = ls2010_reset_map(&pdev->dev, sys_prop);
+
+	rst->base = syscon_regmap_lookup_by_phandle(pdev->dev.of_node, sys_prop);
 	if (IS_ERR(rst->base))
-		return PTR_ERR(rst->base);
+		return dev_err_probe(&pdev->dev, PTR_ERR(rst->base),
+				     "failed to look up %s regmap\n", sys_prop);
 	if (domain == &ls2010_pipe_reset_data) {
-		rst->base_top = ls2010_reset_map(&pdev->dev,
-						  "linkedsemi,aggr-sys");
+		rst->base_top = syscon_regmap_lookup_by_phandle(pdev->dev.of_node,
+							       "linkedsemi,aggr-sys");
 		if (IS_ERR(rst->base_top))
-			return PTR_ERR(rst->base_top);
+			return dev_err_probe(&pdev->dev, PTR_ERR(rst->base_top),
+					     "failed to look up linkedsemi,aggr-sys regmap\n");
 	}
 
+	rst->clk = devm_clk_get_optional(&pdev->dev, "apb");
+	if (IS_ERR(rst->clk))
+		return dev_err_probe(&pdev->dev, PTR_ERR(rst->clk),
+				     "failed to get reset clock\n");
+	if (rst->clk) {
+		ret = clk_prepare_enable(rst->clk);
+		if (ret)
+			return dev_err_probe(&pdev->dev, ret,
+					     "failed to enable reset clock\n");
+		ret = devm_add_action_or_reset(&pdev->dev,
+					       ls2010_reset_clk_disable,
+					       rst->clk);
+		if (ret)
+			return ret;
+	}
+
+	rst->lock = linkedsemi_sysc_lock();
 	rst->rst_off = domain->rst_off;
 	rst->rst_mask = domain->rst_mask;
 	rst->pair_set_off = domain->pair_set_off;

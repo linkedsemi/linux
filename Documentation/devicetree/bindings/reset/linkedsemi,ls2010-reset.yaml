@@ -6,8 +6,16 @@ $schema: http://devicetree.org/meta-schemas/core.yaml#
 
 title: Linkedsemi LS2010 reset controller
 
+description: |
+  The LS2010 reset providers expose the reset lines of the CPU0, CPU1, DDR,
+  peripheral and PIPE domains. Register access uses the syscon nodes
+  referenced by the linkedsemi,* properties; a reset controller node does not
+  need its own register window. Assert and deassert operations are serialized
+  with the system controller lock, and status is readable for both direct and
+  paired reset lines.
+
 maintainers:
-  - JingchaoShi <jcshi@linkedsemi.com>
+  - Linkedsemi Software <support@linkedsemi.com>
 
 properties:
   compatible:
@@ -18,29 +26,93 @@ properties:
       - linkedsemi,ls2010-periph-reset
       - linkedsemi,ls2010-pipe-reset
 
+  reg:
+    maxItems: 1
+
   '#reset-cells':
     const: 1
 
+  clocks:
+    maxItems: 1
+
+  clock-names:
+    items:
+      - const: apb
+
   linkedsemi,cpu0-sys:
     $ref: /schemas/types.yaml#/definitions/phandle
+    description: CPU0 system controller register block.
 
   linkedsemi,cpu1-sys:
     $ref: /schemas/types.yaml#/definitions/phandle
+    description: CPU1 system controller register block.
 
   linkedsemi,ddr-sys:
     $ref: /schemas/types.yaml#/definitions/phandle
+    description: DDR system controller register block.
 
   linkedsemi,periph-sys:
     $ref: /schemas/types.yaml#/definitions/phandle
+    description: Peripheral system controller register block.
 
   linkedsemi,pipe-sys:
     $ref: /schemas/types.yaml#/definitions/phandle
+    description: PIPE system controller register block.
 
   linkedsemi,aggr-sys:
     $ref: /schemas/types.yaml#/definitions/phandle
+    description: Aggregated system controller register block.
+
+allOf:
+  - if:
+      properties:
+        compatible:
+          const: linkedsemi,ls2010-cpu0-reset
+    then:
+      required:
+        - linkedsemi,cpu0-sys
+  - if:
+      properties:
+        compatible:
+          const: linkedsemi,ls2010-cpu1-reset
+    then:
+      required:
+        - linkedsemi,cpu1-sys
+  - if:
+      properties:
+        compatible:
+          const: linkedsemi,ls2010-ddr-reset
+    then:
+      required:
+        - linkedsemi,ddr-sys
+  - if:
+      properties:
+        compatible:
+          const: linkedsemi,ls2010-periph-reset
+    then:
+      required:
+        - linkedsemi,periph-sys
+  - if:
+      properties:
+        compatible:
+          const: linkedsemi,ls2010-pipe-reset
+    then:
+      required:
+        - linkedsemi,pipe-sys
+        - linkedsemi,aggr-sys
 
 required:
   - compatible
   - '#reset-cells'
 
 additionalProperties: false
+
+examples:
+  - |
+    reset-controller@90928000 {
+        compatible = "linkedsemi,ls2010-pipe-reset";
+        #reset-cells = <1>;
+        linkedsemi,pipe-sys = <&pipe_syscon>;
+        linkedsemi,aggr-sys = <&cpu1_sys>;
+    };
+...
