@@ -931,9 +931,10 @@ config GPIO_IDT3243X
 	  To compile this driver as a module, choose M here: the module will
 	  be called gpio-idt3243x.
 
+source "drivers/gpio/linkedsemi/Kconfig"
+
 endmenu
 
-source "drivers/gpio/linkedsemi/Kconfig"
 menu "Port-mapped I/O GPIO drivers"
 	depends on X86 && HAS_IOPORT # I/O space access
 
