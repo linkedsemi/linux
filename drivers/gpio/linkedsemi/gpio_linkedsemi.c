@@ -52,8 +52,8 @@
 #define LS_EXTI_DBC_CNT_MAX	0x3f
 #define LS_EXTI_DBC_PRE_MAX	0xffff
 
-#define LS_PINMUX_APB_CFG_OFF	0x20
-#define LS_PINMUX_APB_CLK	BIT(14)
+#define LS_CPU1_SYS_TOP_SYS_CFG_REG1	0x29c
+#define LS_CPU1_SYS_PIN_MUX_APB_CLK	BIT(14)
 
 #define LS_EXTI_PCLK_HZ		6250000
 
@@ -165,7 +165,7 @@ struct ls_gpio {
 	enum ls_irq_path	irq_path;
 	u8			*trigger;
 	int			irq;
-	struct regmap		*pinmux;
+	struct regmap		*cpu1_sys;
 	u32			exti_pclk_hz;
 
 	int			exti_irq[LS_EXTI_NR_BLOCKS];
@@ -1325,20 +1325,22 @@ static int ls_exti_pclk_enable(struct device *dev, struct ls_gpio *lg)
 	unsigned long flags;
 	int ret;
 
-	if (!lg->pinmux) {
+	if (!lg->cpu1_sys) {
 
 		if (lg->irq_path != LS_IRQ_PATH_EXTI) {
-			dev_dbg(dev, "no pinmux syscon, gate not managed\n");
+			dev_dbg(dev, "no cpu1 syscon, gate not managed\n");
 			return 0;
 		}
 
 		return dev_err_probe(dev, -EINVAL,
-				     "EXTI needs linkedsemi,pinmux-syscon\n");
+				     "EXTI needs linkedsemi,cpu1-sys\n");
 	}
 
 	spin_lock_irqsave(lg->lock, flags);
-	ret = regmap_update_bits(lg->pinmux, LS_PINMUX_APB_CFG_OFF,
-				 LS_PINMUX_APB_CLK, LS_PINMUX_APB_CLK);
+	ret = regmap_update_bits(lg->cpu1_sys,
+				 LS_CPU1_SYS_TOP_SYS_CFG_REG1,
+				 LS_CPU1_SYS_PIN_MUX_APB_CLK,
+				 LS_CPU1_SYS_PIN_MUX_APB_CLK);
 	spin_unlock_irqrestore(lg->lock, flags);
 	if (ret) {
 		return dev_err_probe(dev, ret,
@@ -1369,22 +1371,22 @@ static int ls_exti_pclk_init(struct device *dev, struct ls_gpio *lg)
 	return 0;
 }
 
-static int ls_pinmux_clk_init(struct device *dev, struct ls_gpio *lg)
+static int ls_cpu1_sys_init(struct device *dev, struct ls_gpio *lg)
 {
 	struct regmap *map;
 	int ret;
 
 	map = syscon_regmap_lookup_by_phandle(dev->of_node,
-					      "linkedsemi,pinmux-syscon");
+					      "linkedsemi,cpu1-sys");
 	if (IS_ERR(map)) {
 		ret = PTR_ERR(map);
 		if (ret != -ENODEV) {
 			return dev_err_probe(dev, ret,
-					     "pinmux syscon lookup failed\n");
+					     "cpu1 syscon lookup failed\n");
 		}
 		map = NULL;
 	}
-	lg->pinmux = map;
+	lg->cpu1_sys = map;
 
 	ret = ls_exti_pclk_init(dev, lg);
 	if (ret) {
@@ -1399,6 +1401,7 @@ static int ls_gpio_probe(struct platform_device *pdev)
 	struct device *dev = &pdev->dev;
 	struct gpio_irq_chip *girq;
 	struct ls_gpio *lg;
+	unsigned long flags;
 	unsigned int i;
 	int ret;
 
@@ -1427,7 +1430,7 @@ static int ls_gpio_probe(struct platform_device *pdev)
 
 	lg->irq_path = ls_irq_path_from_dt(dev);
 
-	ret = ls_pinmux_clk_init(dev, lg);
+	ret = ls_cpu1_sys_init(dev, lg);
 	if (ret) {
 		return ret;
 	}
@@ -1437,6 +1440,7 @@ static int ls_gpio_probe(struct platform_device *pdev)
 	memset(lg->line_db_owner, LS_EXTI_LINE_FREE,
 	       sizeof(lg->line_db_owner));
 
+	spin_lock_irqsave(lg->lock, flags);
 	ls_rmw(lg, LS_INTR_SEL, BIT(1) | BIT(0), 0);
 	for (i = 0; i < LS_INTR0_NR_REGS; i++) {
 		ls_write(lg, LS_INTR1_MSK_BASE + i * LS_GRP_STRIDE, 0);
@@ -1452,6 +1456,7 @@ static int ls_gpio_probe(struct platform_device *pdev)
 	if (lg->irq_path == LS_IRQ_PATH_INTR0) {
 		ls_rmw(lg, LS_INTR_SEL, 0, BIT(0));
 	}
+	spin_unlock_irqrestore(lg->lock, flags);
 
 	if (ls_gpio_selftest) {
 		if (lg->irq_path == LS_IRQ_PATH_INTR0) {
@@ -1546,16 +1551,19 @@ static int ls_gpio_probe(struct platform_device *pdev)
 static void ls_gpio_remove(struct platform_device *pdev)
 {
 	struct ls_gpio *lg = platform_get_drvdata(pdev);
+	unsigned long flags;
 	unsigned int i;
 
 	if (!lg) {
 		return;
 	}
+	spin_lock_irqsave(lg->lock, flags);
 	for (i = 0; i < LS_INTR0_NR_REGS; i++) {
 		ls_write(lg, LS_INTR1_MSK_BASE + i * LS_GRP_STRIDE, 0);
 		ls_write(lg, LS_INTR0_MSK_BASE + i * LS_GRP_STRIDE, 0);
 	}
 	ls_exti_reset(lg);
+	spin_unlock_irqrestore(lg->lock, flags);
 	platform_set_drvdata(pdev, NULL);
 }
 

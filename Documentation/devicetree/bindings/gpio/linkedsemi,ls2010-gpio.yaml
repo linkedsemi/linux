@@ -52,9 +52,11 @@ properties:
     enum: [intr0, exti]
     default: intr0
 
-  linkedsemi,pinmux-syscon:
+  linkedsemi,cpu1-sys:
     $ref: /schemas/types.yaml#/definitions/phandle
-    description: Pinmux syscon used to gate the EXTI peripheral clock.
+    description:
+      CPU1 system controller used to gate the pin_mux APB clock
+      (top_sys_cfg_reg1 bit 14).
 
   linkedsemi,exti-pclk-hz:
     $ref: /schemas/types.yaml#/definitions/uint32
@@ -70,7 +72,7 @@ allOf:
       required:
         - interrupts
         - interrupt-names
-        - linkedsemi,pinmux-syscon
+        - linkedsemi,cpu1-sys
       properties:
         interrupts:
           minItems: 4

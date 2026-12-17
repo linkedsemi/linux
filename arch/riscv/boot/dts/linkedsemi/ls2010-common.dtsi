@@ -264,6 +264,7 @@
 			#gpio-cells = <2>;
 			#interrupt-cells = <2>;
 			ngpios = <254>;
+			linkedsemi,cpu1-sys = <&cpu1_sys>;
 			linkedsemi,exti-pclk-hz = <6250000>;
 			status = "disabled";
 		};
