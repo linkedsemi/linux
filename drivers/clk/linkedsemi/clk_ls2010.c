@@ -72,8 +72,6 @@ struct ls2010_clk_domain_data {
 	const struct ls2010_clk_info *clk_info;
 	unsigned int nr_clks;
 	const char *name;
-	u16 rst_off;
-	u32 rst_mask;
 	u16 lock_off;
 	u16 own_reg1_off;
 	u16 aggr_reg1_off;
@@ -602,16 +600,12 @@ static const struct ls2010_clk_domain_data ls2010_cpu0_data = {
 	.clk_info = ls2010_cpu0_clk_info,
 	.nr_clks = ARRAY_SIZE(ls2010_cpu0_clk_info),
 	.name = "cpu0",
-	.rst_off = 0x120,
-	.rst_mask = GENMASK(26, 0),
 };
 
 static const struct ls2010_clk_domain_data ls2010_cpu1_data = {
 	.clk_info = ls2010_cpu1_clk_info,
 	.nr_clks = ARRAY_SIZE(ls2010_cpu1_clk_info),
 	.name = "cpu1",
-	.rst_off = 0x84,
-	.rst_mask = GENMASK(9, 0),
 	.lock_off = 0x384,
 	.own_reg1_off = 0x35c,
 	.aggr_reg1_off = 0x190,
@@ -621,8 +615,6 @@ static const struct ls2010_clk_domain_data ls2010_ddr_data = {
 	.clk_info = ls2010_ddr_clk_info,
 	.nr_clks = ARRAY_SIZE(ls2010_ddr_clk_info),
 	.name = "ddr",
-	.rst_off = 0x3c,
-	.rst_mask = GENMASK(4, 0),
 	.lock_off = 0x88,
 	.own_reg1_off = 0x80,
 	.aggr_reg1_off = 0x278,
@@ -632,8 +624,6 @@ static const struct ls2010_clk_domain_data ls2010_periph_data = {
 	.clk_info = ls2010_periph_clk_info,
 	.nr_clks = ARRAY_SIZE(ls2010_periph_clk_info),
 	.name = "periph",
-	.rst_off = 0x180,
-	.rst_mask = GENMASK(5, 0),
 	.lock_off = 0xa0,
 	.own_reg1_off = 0x90,
 	.aggr_reg1_off = 0x28c,
@@ -643,8 +633,6 @@ static const struct ls2010_clk_domain_data ls2010_pipe_data = {
 	.clk_info = ls2010_pipe_clk_info,
 	.nr_clks = ARRAY_SIZE(ls2010_pipe_clk_info),
 	.name = "pipe",
-	.rst_off = 0x110,
-	.rst_mask = GENMASK(22, 0),
 	.lock_off = 0x188,
 	.own_reg1_off = 0x17c,
 	.aggr_reg1_off = 0x280,
