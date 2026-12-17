@@ -27,6 +27,11 @@
 #define LS_ANA_PAD_IE_5			0x148
 
 #define LS_PAD_IE_ABCD			0x134
+#define LS_PAD_BIAS_REG			0x1cc
+#define LS_PAD_IE_REG			LS_PAD_IE_ABCD
+#define LS_PAD_OD_REG			0x17c
+#define LS_PAD_SCHMITT_REG		0x280
+#define LS_PAD_SLEW_REG			0x2a4
 #define LS_PU_BASE			0x1a0
 #define LS_PU_STRIDE			0x4
 #define LS_I2C_MUX_REG			0x2c8
@@ -34,13 +39,23 @@
 #define LS_RGMII0_CTRL_REG		0xfc
 #define LS_RGMII0_CTRL_MASK		0x003fc000
 #define LS_RGMII0_DS_MASK		0x003fff00
+#define LS_RGMII0_DS_VALUE		0x003fff00
 #define LS_RGMII0_DS_GRP		4
 
 
 
 #define LS_NUM_PINS		254
 
-static const u32 ls_funcN_base[5] = { 0x20, 0x44, 0x68, 0x88, 0xa8 };
+#define LS_FUNCN0_BASE			0x20
+#define LS_FUNCN1_BASE			0x44
+#define LS_FUNCN2_BASE			0x68
+#define LS_FUNCN3_BASE			0x88
+#define LS_FUNCN4_BASE			0xa8
+
+static const u32 ls_funcN_base[5] = {
+	LS_FUNCN0_BASE, LS_FUNCN1_BASE, LS_FUNCN2_BASE,
+	LS_FUNCN3_BASE, LS_FUNCN4_BASE,
+};
 #define LS_FUNC_REG(n, reg_idx)	(ls_funcN_base[(n) - 1] + (reg_idx) * 0x4)
 
 #define LS_PAD_REG(type_base, reg_group)	((type_base) + (reg_group) * 0x4)
@@ -2490,7 +2505,7 @@ static int ls_apply_pad_quirk(struct ls_pinctrl *priv,
 			val = readl(priv->base +
 				    LS_DS_REG(b, LS_RGMII0_DS_GRP));
 			val &= ~LS_RGMII0_DS_MASK;
-			val |= LS_RGMII0_DS_MASK;
+			val |= LS_RGMII0_DS_VALUE;
 			writel(val, priv->base +
 			       LS_DS_REG(b, LS_RGMII0_DS_GRP));
 		}
@@ -2744,12 +2759,12 @@ static int ls_pinconf_set_one(struct ls_pinctrl *priv, struct device *dev,
 		reg = priv->base + ls_pu_reg_by_idx(pad->pu_idx);
 		val = readl(reg);
 		writel(val & ~BIT(pad->bit), reg);
-		reg = priv->base + LS_PAD_REG(0x1cc, pad->pad_group);
+		reg = priv->base + LS_PAD_REG(LS_PAD_BIAS_REG, pad->pad_group);
 		val = readl(reg);
 		writel(val & ~BIT(pad->bit), reg);
 		break;
 	case PIN_CONFIG_BIAS_PULL_UP:
-		reg = priv->base + LS_PAD_REG(0x1cc, pad->pad_group);
+		reg = priv->base + LS_PAD_REG(LS_PAD_BIAS_REG, pad->pad_group);
 		val = readl(reg);
 		writel(val & ~BIT(pad->bit), reg);
 		reg = priv->base + ls_pu_reg_by_idx(pad->pu_idx);
@@ -2760,7 +2775,7 @@ static int ls_pinconf_set_one(struct ls_pinctrl *priv, struct device *dev,
 		reg = priv->base + ls_pu_reg_by_idx(pad->pu_idx);
 		val = readl(reg);
 		writel(val & ~BIT(pad->bit), reg);
-		reg = priv->base + LS_PAD_REG(0x1cc, pad->pad_group);
+		reg = priv->base + LS_PAD_REG(LS_PAD_BIAS_REG, pad->pad_group);
 		val = readl(reg);
 		writel(val | BIT(pad->bit), reg);
 		break;
@@ -2789,7 +2804,7 @@ static int ls_pinconf_set_one(struct ls_pinctrl *priv, struct device *dev,
 		break;
 	}
 	case PIN_CONFIG_INPUT_ENABLE:
-		reg = priv->base + LS_PAD_REG(0x134, pad->pad_group);
+		reg = priv->base + LS_PAD_REG(LS_PAD_IE_REG, pad->pad_group);
 		val = readl(reg);
 		if (arg) {
 			writel(val | BIT(pad->bit), reg);
@@ -2801,7 +2816,7 @@ static int ls_pinconf_set_one(struct ls_pinctrl *priv, struct device *dev,
 		if (pad->pad_type != LS_PAD_IO10) {
 			return -ENOTSUPP;
 		}
-		reg = priv->base + LS_PAD_REG(0x17c, pad->pad_group);
+		reg = priv->base + LS_PAD_REG(LS_PAD_OD_REG, pad->pad_group);
 		val = readl(reg);
 		if (arg) {
 			writel(val | BIT(pad->bit), reg);
@@ -2814,7 +2829,7 @@ static int ls_pinconf_set_one(struct ls_pinctrl *priv, struct device *dev,
 		if (pad->pad_type == LS_PAD_IO10) {
 			return -ENOTSUPP;
 		}
-		reg = priv->base + LS_PAD_REG(0x280, pad->pad_group);
+		reg = priv->base + LS_PAD_REG(LS_PAD_SCHMITT_REG, pad->pad_group);
 		val = readl(reg);
 		if (arg) {
 			writel(val | BIT(pad->bit), reg);
@@ -2826,7 +2841,7 @@ static int ls_pinconf_set_one(struct ls_pinctrl *priv, struct device *dev,
 		if (pad->pad_type != LS_PAD_EMMC) {
 			return -ENOTSUPP;
 		}
-		reg = priv->base + LS_PAD_REG(0x2a4, pad->pad_group);
+		reg = priv->base + LS_PAD_REG(LS_PAD_SLEW_REG, pad->pad_group);
 		val = readl(reg);
 		if (arg) {
 			writel(val | BIT(pad->bit), reg);
@@ -2863,7 +2878,7 @@ static int ls_pinconf_get(struct pinctrl_dev *pctldev, unsigned int pin,
 		pu = !!(readl(priv->base + ls_pu_reg_by_idx(pad->pu_idx))
 			& BIT(pad->bit));
 		pd_val = !!(readl(priv->base +
-				  LS_PAD_REG(0x1cc, pad->pad_group))
+				  LS_PAD_REG(LS_PAD_BIAS_REG, pad->pad_group))
 			    & BIT(pad->bit));
 
 		if (param == PIN_CONFIG_BIAS_DISABLE) {
@@ -2891,7 +2906,7 @@ static int ls_pinconf_get(struct pinctrl_dev *pctldev, unsigned int pin,
 	}
 	case PIN_CONFIG_INPUT_ENABLE:
 		val = readl(priv->base +
-			    LS_PAD_REG(0x134, pad->pad_group));
+			    LS_PAD_REG(LS_PAD_IE_REG, pad->pad_group));
 		arg = (val & BIT(pad->bit)) ? 1 : 0;
 		break;
 	case PIN_CONFIG_DRIVE_OPEN_DRAIN:
@@ -2899,7 +2914,7 @@ static int ls_pinconf_get(struct pinctrl_dev *pctldev, unsigned int pin,
 			return -ENOTSUPP;
 		}
 		val = readl(priv->base +
-			    LS_PAD_REG(0x17c, pad->pad_group));
+			    LS_PAD_REG(LS_PAD_OD_REG, pad->pad_group));
 		arg = (val & BIT(pad->bit)) ? 1 : 0;
 		break;
 	case PIN_CONFIG_INPUT_SCHMITT:
@@ -2908,7 +2923,7 @@ static int ls_pinconf_get(struct pinctrl_dev *pctldev, unsigned int pin,
 			return -ENOTSUPP;
 		}
 		val = readl(priv->base +
-			    LS_PAD_REG(0x280, pad->pad_group));
+			    LS_PAD_REG(LS_PAD_SCHMITT_REG, pad->pad_group));
 		arg = (val & BIT(pad->bit)) ? 1 : 0;
 		break;
 	case PIN_CONFIG_SLEW_RATE:
@@ -2916,7 +2931,7 @@ static int ls_pinconf_get(struct pinctrl_dev *pctldev, unsigned int pin,
 			return -ENOTSUPP;
 		}
 		val = readl(priv->base +
-			    LS_PAD_REG(0x2a4, pad->pad_group));
+			    LS_PAD_REG(LS_PAD_SLEW_REG, pad->pad_group));
 		arg = (val & BIT(pad->bit)) ? 1 : 0;
 		break;
 	default:
