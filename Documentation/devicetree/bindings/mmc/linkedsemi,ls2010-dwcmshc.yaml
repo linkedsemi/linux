@@ -6,8 +6,13 @@ $schema: http://devicetree.org/meta-schemas/core.yaml#
 
 title: Linkedsemi LS2010 DWC MSHC SDHCI controller
 
+description: |
+  The LS2010 eMMC host is a Synopsys DWC MSHC SDHCI controller with
+  Linkedsemi clock, reset, pin control and PIPE delay-line glue. The host
+  supports the 52 MHz eMMC high-speed SDR mode on a fixed 1.8 V I/O supply.
+
 maintainers:
-  - JingchaoShi <jcshi@linkedsemi.com>
+  - Linkedsemi Software <support@linkedsemi.com>
 
 allOf:
   - $ref: snps,dwcmshc-sdhci.yaml#
@@ -21,21 +26,87 @@ properties:
   reg:
     maxItems: 1
 
-  clocks:
-    minItems: 2
-    maxItems: 4
+  interrupts:
+    maxItems: 1
 
-  clock-names: true
+  clocks:
+    minItems: 13
+    maxItems: 13
+
+  clock-names:
+    minItems: 13
+    maxItems: 13
+    items:
+      - const: axi
+      - const: ahb
+      - const: core
+      - const: tm
+      - const: tx
+      - const: rx
+      - const: xtal25
+      - const: cpll200
+      - const: pad
+      - const: tx_mux
+      - const: rx_mux
+      - const: core_mux
+      - const: tm_mux
 
   resets:
-    minItems: 2
-    maxItems: 5
+    minItems: 6
+    maxItems: 6
 
-  reset-names: true
+  reset-names:
+    minItems: 6
+    maxItems: 6
+    items:
+      - const: axi
+      - const: ahb
+      - const: core
+      - const: tx
+      - const: tm
+      - const: rx
+
+  linkedsemi,pipe-sys:
+    $ref: /schemas/types.yaml#/definitions/phandle
+    description: PIPE syscon containing the eMMC delay line registers.
+
+  linkedsemi,io-fixed-1v8:
+    type: boolean
+    description: Indicates that the eMMC I/O supply is fixed at 1.8 V.
 
 required:
   - compatible
   - reg
+  - interrupts
   - clocks
+  - clock-names
+  - resets
+  - reset-names
 
-additionalProperties: true
+unevaluatedProperties: false
+
+examples:
+  - |
+    mmc@92000000 {
+        compatible = "linkedsemi,dwcmshc-sdhci", "snps,dwcmshc-sdhci";
+        reg = <0x0 0x92000000 0x0 0x4000>;
+        interrupts = <60 4>;
+        clocks = <&clk_pipe 0>, <&clk_pipe 1>, <&clk_pipe 2>,
+                 <&clk_pipe 3>, <&clk_pipe 4>, <&clk_pipe 5>,
+                 <&clk_xtal_25m>, <&clk_cpu0 8>, <&clk_pipe 6>,
+                 <&clk_pipe 7>, <&clk_pipe 8>, <&clk_pipe 9>,
+                 <&clk_pipe 10>;
+        clock-names = "axi", "ahb", "core", "tm", "tx", "rx",
+                      "xtal25", "cpll200", "pad", "tx_mux",
+                      "rx_mux", "core_mux", "tm_mux";
+        resets = <&rst_pipe 23>, <&rst_pipe 24>, <&rst_pipe 10>,
+                 <&rst_pipe 11>, <&rst_pipe 12>, <&rst_pipe 13>;
+        reset-names = "axi", "ahb", "core", "tx", "tm", "rx";
+        bus-width = <8>;
+        non-removable;
+        cap-mmc-highspeed;
+        max-frequency = <52000000>;
+        linkedsemi,pipe-sys = <&pipe_syscon>;
+        linkedsemi,io-fixed-1v8;
+    };
+...
