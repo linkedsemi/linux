@@ -2007,6 +2007,7 @@ struct ls2010_pll_hw {
 	u16 ctl0_off;
 	u16 ctl1_off;
 	unsigned long ckref;
+	spinlock_t *lock;
 };
 
 #define to_ls2010_pll_hw(_hw) \
@@ -2059,14 +2060,17 @@ static int ls2010_pll_set_rate(struct clk_hw *hw, unsigned long rate,
 				unsigned long parent_rate)
 {
 	struct ls2010_pll_hw *pll = to_ls2010_pll_hw(hw);
+	unsigned long flags;
 	u32 ctl0, refdiv, fbdiv_int;
 	int ret;
 
+	spin_lock_irqsave(pll->lock, flags);
 	ctl0 = readl(pll->base + pll->ctl0_off);
 	refdiv = (ctl0 >> LS2010_PLL_CTL0_REFDIV_SHIFT) &
 		 LS2010_PLL_CTL0_REFDIV_MASK;
 
 	if (!refdiv) {
+		spin_unlock_irqrestore(pll->lock, flags);
 		return -EINVAL;
 	}
 
@@ -2077,6 +2081,7 @@ static int ls2010_pll_set_rate(struct clk_hw *hw, unsigned long rate,
 	ctl0 |= (fbdiv_int & LS2010_PLL_CTL0_FBDIV_INT_MASK) <<
 		LS2010_PLL_CTL0_FBDIV_INT_SHIFT;
 	writel(ctl0, pll->base + pll->ctl0_off);
+	spin_unlock_irqrestore(pll->lock, flags);
 
 	ret = readl_poll_timeout(pll->base + pll->ctl0_off, ctl0,
 				 ctl0 & LS2010_PLL_CTL0_LOCK,
@@ -2140,7 +2145,8 @@ static void ls2010_store_aux_hw(struct clk_hw **hws,
 
 static void ls2010_register_pll_outputs(struct device *dev,
 					struct clk_hw **hws,
-					void __iomem *ana_base)
+					void __iomem *ana_base,
+					spinlock_t *lock)
 {
 	static const char * const vco_names[] = {
 		"apll_vco", "bpll_vco", "cpll_vco", "dpll_vco", "vpll_vco",
@@ -2163,6 +2169,7 @@ static void ls2010_register_pll_outputs(struct device *dev,
 		pll->ctl0_off = ls2010_pll_table[i].ctl0_off;
 		pll->ctl1_off = ls2010_pll_table[i].ctl1_off;
 		pll->ckref = LS2010_PLL_CKREF;
+		pll->lock = lock;
 		pll->hw.init = CLK_HW_INIT(vco_names[i], "clk_xtal_25m",
 					    &ls2010_pll_ops, 0);
 
@@ -2676,7 +2683,8 @@ skip_common_bus:
 		}
 	}
 	if (domain == &ls2010_cpu0_data) {
-		ls2010_register_pll_outputs(dev, hws, ctrl->ana_base);
+		ls2010_register_pll_outputs(dev, hws, ctrl->ana_base,
+					     ctrl->lock);
 	}
 
 	ret = devm_of_clk_add_hw_provider(dev, of_clk_hw_onecell_get, clk_hw_data);
