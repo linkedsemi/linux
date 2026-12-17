@@ -616,6 +616,9 @@ static int ls2010_dwmac_probe(struct platform_device *pdev)
 				     "dt configuration failed\n");
 	}
 
+	plat->core_type = DWMAC_CORE_GMAC4;
+	plat->pmt = 1;
+
 	dwmac = devm_kzalloc(&pdev->dev, sizeof(*dwmac), GFP_KERNEL);
 	if (!dwmac) {
 		return -ENOMEM;
