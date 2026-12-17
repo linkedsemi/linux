@@ -35,8 +35,6 @@
 #define LS2010_SYS_AWO_GPEYZ_AE		0x514
 #define LS2010_SYS_AWO_PHY_ENABLE		BIT(9)
 #define LS2010_SYS_AWO_PHY_ENABLE_AE		BIT(20)
-#define LS2010_SGMII_PHY_SETTLE_MIN_US		1000
-#define LS2010_SGMII_PHY_SETTLE_MAX_US		2000
 
 #define LS2010_SERDES_CTL0			0x58
 #define LS2010_SERDES_CTL1			0x5c
@@ -63,7 +61,6 @@
 #define LS2010_MAC_PCS_AN_ENABLE		BIT(12)
 #define LS2010_MAC_PCS_AN_START		(LS2010_MAC_PCS_AN_RESTART | \
 						 LS2010_MAC_PCS_AN_ENABLE)
-#define LS2010_MAC_PCS_AN_START_MASK		LS2010_MAC_PCS_AN_START
 #define LS2010_MAC_PCS_AN_DONE		BIT(5)
 #define LS2010_MAC_PHYIF_LINK_UP_BIT	19
 #define LS2010_PCS_AN_POLL_US		1000
@@ -88,9 +85,8 @@
 						 LS2010_ETH0_CTRL_TX_DLY_EN)
 #define LS2010_RGMII_DLY_1000			0x100e
 #define LS2010_RGMII_DLY_OTHER			0x3b
-#define LS2010_RGMII_RX_MUX_MASK		GENMASK(6, 0)
+#define LS2010_RGMII_RX_FIELD_MASK		GENMASK(6, 0)
 #define LS2010_RGMII_RX_SRC_PAD		BIT(2)
-#define LS2010_RGMII_RX_DIV_MASK		GENMASK(6, 0)
 
 #define LS2010_SPEED_125M		125000000UL
 #define LS2010_SPEED_25M		25000000UL
@@ -237,7 +233,7 @@ static int ls2010_rgmii_regmap_init(struct ls2010_dwmac *dwmac)
 
 	ret = ls2010_sysc_update_bits(dwmac, dwmac->periph_sys,
 				      LS2010_PERIPH_SYS_CLK_ETH0_RX_SW,
-				      LS2010_RGMII_RX_MUX_MASK,
+				      LS2010_RGMII_RX_FIELD_MASK,
 				      LS2010_RGMII_RX_SRC_PAD);
 	if (ret) {
 		return ret;
@@ -245,7 +241,7 @@ static int ls2010_rgmii_regmap_init(struct ls2010_dwmac *dwmac)
 
 	return ls2010_sysc_update_bits(dwmac, dwmac->periph_sys,
 				       LS2010_PERIPH_SYS_CLK_ETH0_RX_DIV,
-				       LS2010_RGMII_RX_DIV_MASK, 0);
+				       LS2010_RGMII_RX_FIELD_MASK, 0);
 }
 
 
@@ -370,8 +366,6 @@ static int ls2010_sgmii_phy_release(struct ls2010_dwmac *dwmac)
 		return ret;
 	}
 
-	usleep_range(LS2010_SGMII_PHY_SETTLE_MIN_US,
-		     LS2010_SGMII_PHY_SETTLE_MAX_US);
 	return 0;
 }
 
@@ -438,7 +432,7 @@ static int ls2010_sgmii_pcs_start(struct ls2010_dwmac *dwmac)
 
 	spin_lock_irqsave(&dwmac->pcs_lock, flags);
 	val = readl(dwmac->mac + LS2010_MAC_PCS_AN_CTRL);
-	val &= ~LS2010_MAC_PCS_AN_START_MASK;
+	val &= ~LS2010_MAC_PCS_AN_START;
 	val |= LS2010_MAC_PCS_AN_START;
 	writel(val, dwmac->mac + LS2010_MAC_PCS_AN_CTRL);
 	spin_unlock_irqrestore(&dwmac->pcs_lock, flags);
@@ -469,33 +463,75 @@ static int ls2010_sgmii_set_speed(struct ls2010_dwmac *dwmac,
 				  unsigned long rate)
 {
 	struct clk *tx_clk = clk_tx_i ?: dwmac->tx_clk;
-	int ret;
+	unsigned long old_tx, old_rx, old_tx125 = 0, old_rx125 = 0;
+	int ret, err;
+
+	old_tx = clk_get_rate(tx_clk);
+	old_rx = clk_get_rate(dwmac->rx_clk);
+	if (dwmac->tx125_clk) {
+		old_tx125 = clk_get_rate(dwmac->tx125_clk);
+	}
+	if (dwmac->rx125_clk) {
+		old_rx125 = clk_get_rate(dwmac->rx125_clk);
+	}
 
 	ret = clk_set_rate(tx_clk, rate);
 	if (ret) {
+		dev_err(dwmac->dev, "failed to set tx clock %lu: %d\n", rate, ret);
 		return ret;
 	}
 
 	ret = clk_set_rate(dwmac->rx_clk, rate);
 	if (ret) {
-		return ret;
+		dev_err(dwmac->dev, "failed to set rx clock %lu: %d\n", rate, ret);
+		goto rollback;
 	}
 
 	if (dwmac->tx125_clk) {
 		ret = clk_set_rate(dwmac->tx125_clk, LS2010_SPEED_125M);
 		if (ret) {
-			return ret;
+			dev_err(dwmac->dev, "failed to set tx125 clock: %d\n", ret);
+			goto rollback;
 		}
 	}
 
 	if (dwmac->rx125_clk) {
 		ret = clk_set_rate(dwmac->rx125_clk, LS2010_SPEED_125M);
 		if (ret) {
-			return ret;
+			dev_err(dwmac->dev, "failed to set rx125 clock: %d\n", ret);
+			goto rollback;
 		}
 	}
 
 	return 0;
+
+rollback:
+	err = clk_set_rate(tx_clk, old_tx);
+	if (err) {
+		dev_err(dwmac->dev, "failed to restore tx clock %lu: %d\n",
+			old_tx, err);
+	}
+	err = clk_set_rate(dwmac->rx_clk, old_rx);
+	if (err) {
+		dev_err(dwmac->dev, "failed to restore rx clock %lu: %d\n",
+			old_rx, err);
+	}
+	if (dwmac->tx125_clk) {
+		err = clk_set_rate(dwmac->tx125_clk, old_tx125);
+		if (err) {
+			dev_err(dwmac->dev, "failed to restore tx125 clock %lu: %d\n",
+				old_tx125, err);
+		}
+	}
+	if (dwmac->rx125_clk) {
+		err = clk_set_rate(dwmac->rx125_clk, old_rx125);
+		if (err) {
+			dev_err(dwmac->dev, "failed to restore rx125 clock %lu: %d\n",
+				old_rx125, err);
+		}
+	}
+
+	return ret;
 }
 
 static int ls2010_sgmii_speed_value(struct ls2010_dwmac *dwmac,
