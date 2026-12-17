@@ -6,11 +6,14 @@ $schema: http://devicetree.org/meta-schemas/core.yaml#
 
 title: Linkedsemi LS2010 DWMAC ethernet controller
 
-maintainers:
-  - JingchaoShi <jcshi@linkedsemi.com>
+description: |
+  The LS2010 integrates Synopsys DWMAC 5.20 MAC instances with Linkedsemi
+  RGMII and SGMII glue. The glue programs clock gates, resets, delay lines
+  and, for SGMII, the SerDes and PCS registers through the referenced syscon
+  blocks.
 
-allOf:
-  - $ref: snps,dwmac.yaml#
+maintainers:
+  - Linkedsemi Software <support@linkedsemi.com>
 
 properties:
   compatible:
@@ -25,28 +28,100 @@ properties:
   reg:
     maxItems: 1
 
+  interrupts:
+    maxItems: 1
+
+  clocks:
+    minItems: 6
+    maxItems: 12
+
+  clock-names:
+    minItems: 6
+    maxItems: 12
+    items:
+      enum:
+        - stmmaceth
+        - pclk
+        - tx
+        - rx
+        - tx125
+        - rx125
+        - tx_mux
+        - rx_mux
+        - tx125_mux
+        - rx125_mux
+        - pipe_ref
+        - rx_ref
+        - bpll125
+
   linkedsemi,cpu0-sys:
     $ref: /schemas/types.yaml#/definitions/phandle
+    description: CPU0 system controller register block.
 
   linkedsemi,cpu1-sys:
     $ref: /schemas/types.yaml#/definitions/phandle
+    description: CPU1 system controller register block.
 
   linkedsemi,periph-sys:
     $ref: /schemas/types.yaml#/definitions/phandle
+    description: Peripheral system controller register block.
 
   linkedsemi,ana-pipe-sys:
     $ref: /schemas/types.yaml#/definitions/phandle
+    description: Analog PIPE SerDes register block.
 
   linkedsemi,pcie2-phy-sys:
     $ref: /schemas/types.yaml#/definitions/phandle
+    description: PCIe2 PHY register block used by the SGMII SerDes.
 
   linkedsemi,awo-sys:
     $ref: /schemas/types.yaml#/definitions/phandle
+    description: Always-on system controller register block.
+
+allOf:
+  - $ref: snps,dwmac.yaml#
+  - if:
+      properties:
+        compatible:
+          contains:
+            const: linkedsemi,ls2010-dwmac-sgmii
+    then:
+      required:
+        - linkedsemi,cpu0-sys
+        - linkedsemi,cpu1-sys
+        - linkedsemi,ana-pipe-sys
+        - linkedsemi,pcie2-phy-sys
+        - linkedsemi,awo-sys
+    else:
+      required:
+        - linkedsemi,periph-sys
+        - linkedsemi,cpu1-sys
 
 required:
   - compatible
   - reg
   - interrupts
   - clocks
+  - clock-names
 
-additionalProperties: true
+unevaluatedProperties: false
+
+examples:
+  - |
+    ethernet@95000000 {
+        compatible = "linkedsemi,ls2010-dwmac-rgmii", "snps,dwmac-5.20";
+        reg = <0x0 0x95000000 0x0 0x4000>;
+        interrupts = <101 4>;
+        interrupt-names = "macirq";
+        phy-mode = "rgmii";
+        phy-handle = <&mac0_phy0>;
+        clocks = <&clk_periph 1>, <&clk_periph 2>, <&clk_periph 3>,
+                 <&clk_periph 4>, <&clk_periph 5>, <&clk_cpu0 6>;
+        clock-names = "stmmaceth", "pclk", "tx", "rx",
+                      "tx_mux", "bpll125";
+        resets = <&rst_periph 0>, <&rst_periph 2>;
+        reset-names = "tx", "rx";
+        linkedsemi,periph-sys = <&periph_sys>;
+        linkedsemi,cpu1-sys = <&cpu1_sys>;
+    };
+...

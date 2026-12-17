@@ -8,7 +8,9 @@
 #include <linux/iopoll.h>
 #include <linux/mfd/syscon.h>
 #include <linux/module.h>
+#include <linux/netdevice.h>
 #include <linux/of.h>
+#include <linux/phy.h>
 #include <linux/platform_device.h>
 #include <linux/regmap.h>
 #include <linux/reset.h>
@@ -70,10 +72,6 @@
 #define LS2010_SERDES_PLL_DIV_VAL		0x00036400
 #define LS2010_SERDES_PLL_LOCK			BIT(1)
 
-#define LS2010_MAC_DMA_SYSBUS_MODE		0x1004
-#define LS2010_MAC_MTL_RXQ_DMA_MAP0		0x0c30
-#define LS2010_MAC_DMA_SYSBUS_MODE_VAL	0x0103080e
-#define LS2010_MAC_MTL_RXQ_DMA_MAP0_VAL	0x03020100
 #define LS2010_MAC_PCS_AN_CTRL		0x0e0
 #define LS2010_MAC_PCS_AN_STATUS		0x0e4
 #define LS2010_MAC_PHYIF_STATUS		0x0f8
@@ -98,6 +96,8 @@ struct ls2010_dwmac {
 	struct device *dev;
 	void __iomem *mac;
 	bool is_sgmii;
+	bool link_failed;
+	spinlock_t pcs_lock;
 	struct regmap *periph_sys;
 	struct regmap *cpu1_sys;
 	struct regmap *cpu0_sys;
@@ -157,14 +157,45 @@ static int ls2010_deassert_reset(struct ls2010_dwmac *dwmac,
 	return ret;
 }
 
-static int ls2010_dwmac_soc_quirk(struct ls2010_dwmac *dwmac)
+static int ls2010_deassert_resets(struct ls2010_dwmac *dwmac)
 {
-	writel(LS2010_MAC_DMA_SYSBUS_MODE_VAL,
-	       dwmac->mac + LS2010_MAC_DMA_SYSBUS_MODE);
-	writel(LS2010_MAC_MTL_RXQ_DMA_MAP0_VAL,
-	       dwmac->mac + LS2010_MAC_MTL_RXQ_DMA_MAP0);
+	struct reset_control *resets[] = {
+		dwmac->tx_rst, dwmac->rx_rst,
+		dwmac->tx125_rst, dwmac->rx125_rst,
+	};
+	int i, j, ret;
 
+	for (i = 0; i < ARRAY_SIZE(resets); i++) {
+		ret = ls2010_deassert_reset(dwmac, resets[i]);
+		if (!ret)
+			continue;
+		for (j = 0; j < i; j++) {
+			int aerr = resets[j] ? reset_control_assert(resets[j]) : 0;
+
+			if (aerr)
+				dev_err(dwmac->dev,
+					"failed to roll back reset: %d\n", aerr);
+		}
+		return ret;
+	}
 	return 0;
+}
+
+static void ls2010_assert_resets(struct ls2010_dwmac *dwmac)
+{
+	struct reset_control *resets[] = {
+		dwmac->tx_rst, dwmac->rx_rst,
+		dwmac->tx125_rst, dwmac->rx125_rst,
+	};
+	int i, ret;
+
+	for (i = 0; i < ARRAY_SIZE(resets); i++) {
+		if (!resets[i])
+			continue;
+		ret = reset_control_assert(resets[i]);
+		if (ret)
+			dev_err(dwmac->dev, "failed to assert reset: %d\n", ret);
+	}
 }
 
 static int ls2010_rgmii_regmap_init(struct ls2010_dwmac *dwmac)
@@ -220,9 +251,11 @@ static int ls2010_rgmii_regmap_init(struct ls2010_dwmac *dwmac)
 			    LS2010_PERIPH_SYS_CLK_ETH0_RMII_CG, 1);
 }
 
-static int ls2010_rgmii_set_speed(struct ls2010_dwmac *dwmac, unsigned long rate,
-				  u32 ctrl, u32 dly)
+static int ls2010_rgmii_set_speed(struct ls2010_dwmac *dwmac,
+				  struct clk *clk_tx_i,
+				  unsigned long rate, u32 ctrl, u32 dly)
 {
+	struct clk *tx_clk = clk_tx_i ?: dwmac->tx_clk;
 	int ret;
 
 	ret = regmap_write(dwmac->periph_sys,
@@ -231,7 +264,7 @@ static int ls2010_rgmii_set_speed(struct ls2010_dwmac *dwmac, unsigned long rate
 	if (ret)
 		return ret;
 
-	ret = clk_set_rate(dwmac->tx_clk, rate);
+	ret = clk_set_rate(tx_clk, rate);
 	if (ret)
 		return ret;
 
@@ -250,19 +283,23 @@ static int ls2010_rgmii_set_speed(struct ls2010_dwmac *dwmac, unsigned long rate
 			    LS2010_RGMII_SOFT_RST_RELEASE);
 }
 
-static int ls2010_rgmii_set_speed_value(struct ls2010_dwmac *dwmac, int speed)
+static int ls2010_rgmii_set_speed_value(struct ls2010_dwmac *dwmac,
+					struct clk *clk_tx_i, int speed)
 {
 	switch (speed) {
 	case 1000:
-		return ls2010_rgmii_set_speed(dwmac, LS2010_SPEED_125M,
+		return ls2010_rgmii_set_speed(dwmac, clk_tx_i,
+					      LS2010_SPEED_125M,
 					      LS2010_RGMII_CTRL_1000,
 					      LS2010_RGMII_DLY_1000);
 	case 100:
-		return ls2010_rgmii_set_speed(dwmac, LS2010_SPEED_25M,
+		return ls2010_rgmii_set_speed(dwmac, clk_tx_i,
+					      LS2010_SPEED_25M,
 					      LS2010_RGMII_CTRL_OTHER,
 					      LS2010_RGMII_DLY_OTHER);
 	case 10:
-		return ls2010_rgmii_set_speed(dwmac, LS2010_SPEED_2P5M,
+		return ls2010_rgmii_set_speed(dwmac, clk_tx_i,
+					      LS2010_SPEED_2P5M,
 					      LS2010_RGMII_CTRL_OTHER,
 					      LS2010_RGMII_DLY_OTHER);
 	default:
@@ -377,11 +414,14 @@ static int ls2010_sgmii_clock_init(struct ls2010_dwmac *dwmac)
 
 static int ls2010_sgmii_pcs_start(struct ls2010_dwmac *dwmac)
 {
+	unsigned long flags;
 	u32 val;
 	int ret;
 
+	spin_lock_irqsave(&dwmac->pcs_lock, flags);
 	writel(LS2010_MAC_PCS_AN_START,
 	       dwmac->mac + LS2010_MAC_PCS_AN_CTRL);
+	spin_unlock_irqrestore(&dwmac->pcs_lock, flags);
 
 	ret = readl_poll_timeout(dwmac->mac + LS2010_MAC_PCS_AN_STATUS,
 				 val, val & LS2010_MAC_PCS_AN_DONE,
@@ -402,11 +442,14 @@ static int ls2010_sgmii_pcs_start(struct ls2010_dwmac *dwmac)
 	return 0;
 }
 
-static int ls2010_sgmii_set_speed(struct ls2010_dwmac *dwmac, unsigned long rate)
+static int ls2010_sgmii_set_speed(struct ls2010_dwmac *dwmac,
+				  struct clk *clk_tx_i,
+				  unsigned long rate)
 {
+	struct clk *tx_clk = clk_tx_i ?: dwmac->tx_clk;
 	int ret;
 
-	ret = clk_set_rate(dwmac->tx_clk, rate);
+	ret = clk_set_rate(tx_clk, rate);
 	if (ret)
 		return ret;
 
@@ -429,15 +472,19 @@ static int ls2010_sgmii_set_speed(struct ls2010_dwmac *dwmac, unsigned long rate
 	return 0;
 }
 
-static int ls2010_sgmii_speed_value(struct ls2010_dwmac *dwmac, int speed)
+static int ls2010_sgmii_speed_value(struct ls2010_dwmac *dwmac,
+				    struct clk *clk_tx_i, int speed)
 {
 	switch (speed) {
 	case 1000:
-		return ls2010_sgmii_set_speed(dwmac, LS2010_SPEED_125M);
+		return ls2010_sgmii_set_speed(dwmac, clk_tx_i,
+					      LS2010_SPEED_125M);
 	case 100:
-		return ls2010_sgmii_set_speed(dwmac, LS2010_SPEED_25M);
+		return ls2010_sgmii_set_speed(dwmac, clk_tx_i,
+					      LS2010_SPEED_25M);
 	case 10:
-		return ls2010_sgmii_set_speed(dwmac, LS2010_SPEED_2P5M);
+		return ls2010_sgmii_set_speed(dwmac, clk_tx_i,
+					      LS2010_SPEED_2P5M);
 	default:
 		return -EINVAL;
 	}
@@ -453,11 +500,8 @@ static int ls2010_dwmac_init(struct platform_device *pdev, void *priv)
 		if (ret)
 			return ret;
 
-		ret = ls2010_rgmii_set_speed_value(dwmac, 1000);
-		if (ret)
-			return ret;
-
-		return ls2010_dwmac_soc_quirk(dwmac);
+		return ls2010_rgmii_set_speed_value(dwmac, dwmac->tx_clk,
+						    1000);
 	}
 
 	ret = ls2010_sgmii_phy_release(dwmac);
@@ -472,11 +516,7 @@ static int ls2010_dwmac_init(struct platform_device *pdev, void *priv)
 	if (ret)
 		return ret;
 
-	ret = ls2010_sgmii_speed_value(dwmac, 1000);
-	if (ret)
-		return ret;
-
-	return ls2010_dwmac_soc_quirk(dwmac);
+	return ls2010_sgmii_speed_value(dwmac, dwmac->tx_clk, 1000);
 }
 
 static int ls2010_sgmii_mac_finish(struct net_device *ndev, void *priv,
@@ -488,9 +528,20 @@ static int ls2010_sgmii_mac_finish(struct net_device *ndev, void *priv,
 	if (!dwmac->is_sgmii)
 		return 0;
 
+	if (dwmac->link_failed) {
+		ret = ls2010_deassert_resets(dwmac);
+		if (ret)
+			return ret;
+		dwmac->link_failed = false;
+	}
+
 	ret = ls2010_sgmii_pcs_start(dwmac);
-	if (ret)
-		dev_warn(dwmac->dev, "failed to start SGMII PCS: %d\n", ret);
+	if (ret) {
+		dev_err(dwmac->dev, "failed to start SGMII PCS: %d\n", ret);
+		ls2010_assert_resets(dwmac);
+		dwmac->link_failed = true;
+		netif_carrier_off(ndev);
+	}
 
 	return ret;
 }
@@ -500,13 +551,18 @@ static int ls2010_set_clk_tx_rate(void *bsp_priv, struct clk *clk_tx_i,
 {
 	struct ls2010_dwmac *dwmac = bsp_priv;
 
-	(void)clk_tx_i;
-	(void)interface;
+	if (!dwmac->is_sgmii) {
+		if (interface != PHY_INTERFACE_MODE_RGMII &&
+		    interface != PHY_INTERFACE_MODE_RGMII_ID &&
+		    interface != PHY_INTERFACE_MODE_RGMII_RXID &&
+		    interface != PHY_INTERFACE_MODE_RGMII_TXID)
+			return -EOPNOTSUPP;
+		return ls2010_rgmii_set_speed_value(dwmac, clk_tx_i, speed);
+	}
 
-	if (!dwmac->is_sgmii)
-		return ls2010_rgmii_set_speed_value(dwmac, speed);
-
-	return ls2010_sgmii_speed_value(dwmac, speed);
+	if (interface != PHY_INTERFACE_MODE_SGMII)
+		return -EOPNOTSUPP;
+	return ls2010_sgmii_speed_value(dwmac, clk_tx_i, speed);
 }
 
 
@@ -559,6 +615,7 @@ static int ls2010_dwmac_probe(struct platform_device *pdev)
 	dwmac->dev = &pdev->dev;
 	dwmac->mac = stmmac_res.addr;
 	dwmac->is_sgmii = (uintptr_t)of_device_get_match_data(&pdev->dev) != 0;
+	spin_lock_init(&dwmac->pcs_lock);
 
 	if (dwmac->is_sgmii) {
 		dwmac->cpu1_sys =
@@ -713,19 +770,7 @@ static int ls2010_dwmac_probe(struct platform_device *pdev)
 	if (ret)
 		return ret;
 
-	ret = ls2010_deassert_reset(dwmac, dwmac->tx_rst);
-	if (ret)
-		return ret;
-
-	ret = ls2010_deassert_reset(dwmac, dwmac->rx_rst);
-	if (ret)
-		return ret;
-
-	ret = ls2010_deassert_reset(dwmac, dwmac->tx125_rst);
-	if (ret)
-		return ret;
-
-	ret = ls2010_deassert_reset(dwmac, dwmac->rx125_rst);
+	ret = ls2010_deassert_resets(dwmac);
 	if (ret)
 		return ret;
 
