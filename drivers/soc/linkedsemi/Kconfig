@@ -119,17 +119,6 @@ config DWMAC_LS2010
 	help
 	  DWMAC glue driver for the Linkedsemi LS2010 Ethernet controllers.
 
-config JTAG_LS2010
-	tristate "Linkedsemi LS2010 JTAG controller support"
-	depends on JTAG
-	depends on HAS_IOMEM
-	depends on OF
-	help
-	  This provides support for the JTAG master controller found on
-	  Linkedsemi LS2010 SoCs. The driver exposes the standard JTAG
-	  character device interface and supports frequency control, TAP
-	  state changes, IR/DR scans and bit-banging.
-
 source "drivers/clk/linkedsemi/Kconfig"
 source "drivers/gpio/linkedsemi/Kconfig"
 source "drivers/pinctrl/linkedsemi/Kconfig"
