@@ -759,7 +759,7 @@ static const struct ls2010_clk_reg_map ls2010_periph_reg_map[] = {
 	[1]  = _NOREG(),
 
 	[2]  = _MDGR(0x0d4, 7, 0x0d8, 4, 0x0dc, 4),
-	[3]  = _MDGR(0x0bc, 7, 0x0c0, 7, 0x0c4, 2),
+	[3]  = _MG_P(0x0c4, 2, "clk_bpll_125m"),
 	[4]  = _MDGR(0x0a4, 9, 0x0a8, 7, 0x0ac, 0),
 	[5]  = _MDGR(0x0e0, 7, 0x0e4, 4, 0x0e8, 5),
 	[6]  = _MDGR(0x0c8, 7, 0x0cc, 7, 0x0d0, 3),
@@ -1232,9 +1232,6 @@ static const char * const sd_tm_parents[] = {
 	"clk_bpll_20m", "clk_xtal_25m", "clk_bpll_50m",
 };
 
-static const char * const eth0_rx_parents[] = {
-	"clk_xtal_25m", "clk_bpll_125m", "pad_eth0_rmii_rclki_i",
-};
 static const char * const eth1_rx_parents[] = {
 	"clk_xtal_25m", "clk_bpll_125m", "pad_eth1_rmii_rclki_i",
 };
@@ -1473,7 +1470,6 @@ static const char * const * const ls2010_periph_mux_parents[] = {
 	[0]  = ls2010_periph_common_parents,
 	[1]  = ls2010_periph_common_parents,
 	[2]  = eth0_rmii_parents,
-	[3]  = eth0_rx_parents,
 	[4]  = eth0_tx_parents,
 	[5]  = eth1_rmii_parents,
 	[6]  = eth1_rx_parents,
@@ -1499,7 +1495,6 @@ static const u8 ls2010_periph_mux_num_parents[] = {
 	[0]  = ARRAY_SIZE(ls2010_periph_common_parents),
 	[1]  = ARRAY_SIZE(ls2010_periph_common_parents),
 	[2]  = ARRAY_SIZE(eth0_rmii_parents),
-	[3]  = ARRAY_SIZE(eth0_rx_parents),
 	[4]  = ARRAY_SIZE(eth0_tx_parents),
 	[5]  = ARRAY_SIZE(eth1_rmii_parents),
 	[6]  = ARRAY_SIZE(eth1_rx_parents),
