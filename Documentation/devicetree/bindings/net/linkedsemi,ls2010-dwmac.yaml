@@ -8,9 +8,10 @@ title: Linkedsemi LS2010 DWMAC ethernet controller
 
 description: |
   The LS2010 integrates Synopsys DWMAC 5.20 MAC instances with Linkedsemi
-  RGMII and SGMII glue. The glue programs clock gates, resets, delay lines
-  and, for SGMII, the SerDes and PCS registers through the referenced syscon
-  blocks.
+  RGMII and SGMII glue. The glue programs the RGMII interface and delay
+  registers and, for SGMII, the SerDes and PCS registers through the
+  referenced syscon blocks. Clocks and resets are owned by the SoC clock
+  and reset providers.
 
 maintainers:
   - Linkedsemi Software <support@linkedsemi.com>
@@ -18,12 +19,8 @@ maintainers:
 properties:
   compatible:
     oneOf:
-      - items:
-          - const: linkedsemi,ls2010-dwmac-rgmii
-          - const: snps,dwmac-5.20
-      - items:
-          - const: linkedsemi,ls2010-dwmac-sgmii
-          - const: snps,dwmac-5.20
+      - const: linkedsemi,ls2010-dwmac-rgmii
+      - const: linkedsemi,ls2010-dwmac-sgmii
 
   reg:
     maxItems: 1
@@ -31,13 +28,18 @@ properties:
   interrupts:
     maxItems: 1
 
+  interrupt-names:
+    maxItems: 1
+    items:
+      - const: macirq
+
   clocks:
     minItems: 6
-    maxItems: 12
+    maxItems: 13
 
   clock-names:
     minItems: 6
-    maxItems: 12
+    maxItems: 13
     items:
       enum:
         - stmmaceth
@@ -53,6 +55,47 @@ properties:
         - pipe_ref
         - rx_ref
         - bpll125
+        - rmii_ref
+
+  resets:
+    minItems: 2
+    maxItems: 4
+
+  reset-names:
+    minItems: 2
+    maxItems: 4
+    items:
+      enum:
+        - tx
+        - rx
+        - tx125
+        - rx125
+
+  snps,clk-csr:
+    $ref: /schemas/types.yaml#/definitions/uint32
+    description: Frequency division factor for the MDIO clock.
+
+  snps,txpbl:
+    $ref: /schemas/types.yaml#/definitions/uint32
+    enum: [1, 2, 4, 8, 16, 32]
+    description: Tx programmable burst length.
+
+  snps,rxpbl:
+    $ref: /schemas/types.yaml#/definitions/uint32
+    enum: [1, 2, 4, 8, 16, 32]
+    description: Rx programmable burst length.
+
+  snps,axi-config:
+    $ref: /schemas/types.yaml#/definitions/phandle
+    description: Phandle to the AXI bus configuration node.
+
+  snps,mtl-rx-config:
+    $ref: /schemas/types.yaml#/definitions/phandle
+    description: Phandle to the RX queue configuration node.
+
+  snps,mtl-tx-config:
+    $ref: /schemas/types.yaml#/definitions/phandle
+    description: Phandle to the TX queue configuration node.
 
   linkedsemi,cpu0-sys:
     $ref: /schemas/types.yaml#/definitions/phandle
@@ -78,13 +121,55 @@ properties:
     $ref: /schemas/types.yaml#/definitions/phandle
     description: Always-on system controller register block.
 
+  mdio:
+    $ref: mdio.yaml#
+    properties:
+      compatible:
+        const: snps,dwmac-mdio
+    required:
+      - compatible
+
+  stmmac-axi-config:
+    type: object
+    additionalProperties: false
+    properties:
+      snps,wr_osr_lmt:
+        $ref: /schemas/types.yaml#/definitions/uint32
+      snps,rd_osr_lmt:
+        $ref: /schemas/types.yaml#/definitions/uint32
+      snps,blen:
+        $ref: /schemas/types.yaml#/definitions/uint32-array
+        minItems: 7
+        maxItems: 7
+
+  rx-queues-config:
+    type: object
+    additionalProperties: false
+    properties:
+      snps,rx-queues-to-use:
+        $ref: /schemas/types.yaml#/definitions/uint32
+    patternProperties:
+      '^queue[0-9]$':
+        type: object
+        additionalProperties: true
+
+  tx-queues-config:
+    type: object
+    additionalProperties: false
+    properties:
+      snps,tx-queues-to-use:
+        $ref: /schemas/types.yaml#/definitions/uint32
+    patternProperties:
+      '^queue[0-9]$':
+        type: object
+        additionalProperties: true
+
 allOf:
-  - $ref: snps,dwmac.yaml#
+  - $ref: ethernet-controller.yaml#
   - if:
       properties:
         compatible:
-          contains:
-            const: linkedsemi,ls2010-dwmac-sgmii
+          const: linkedsemi,ls2010-dwmac-sgmii
     then:
       required:
         - linkedsemi,cpu0-sys
@@ -103,13 +188,15 @@ required:
   - interrupts
   - clocks
   - clock-names
+  - resets
+  - reset-names
 
 unevaluatedProperties: false
 
 examples:
   - |
     ethernet@95000000 {
-        compatible = "linkedsemi,ls2010-dwmac-rgmii", "snps,dwmac-5.20";
+        compatible = "linkedsemi,ls2010-dwmac-rgmii";
         reg = <0x0 0x95000000 0x0 0x4000>;
         interrupts = <101 4>;
         interrupt-names = "macirq";
