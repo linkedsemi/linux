@@ -27,6 +27,14 @@
 #define LS_ANA_PAD_IE_5			0x148
 
 #define LS_PAD_IE_ABCD			0x134
+#define LS_PU_BASE			0x1a0
+#define LS_PU_STRIDE			0x4
+#define LS_I2C_MUX_REG			0x2c8
+#define LS_I2C_PAD_IE_MASK		0x3u
+#define LS_RGMII0_CTRL_REG		0xfc
+#define LS_RGMII0_CTRL_MASK		0x003fc000
+#define LS_RGMII0_DS_MASK		0x003fff00
+#define LS_RGMII0_DS_GRP		4
 
 
 
@@ -389,7 +397,7 @@ static const struct ls_pad_desc *ls_pad_lookup(unsigned int pin)
 
 static u32 ls_pu_reg_by_idx(unsigned int pu_idx)
 {
-	return 0x1a0 + pu_idx * 0x4;
+	return LS_PU_BASE + pu_idx * LS_PU_STRIDE;
 }
 
 
@@ -2425,6 +2433,73 @@ static void ls_console_probe(struct ls_pinctrl *priv)
 
 
 
+static int ls_apply_pad_quirk(struct ls_pinctrl *priv,
+				  const struct ls_pin_function *fn,
+				  const struct ls_pingroup *grp)
+{
+	unsigned long flags;
+	u32 val;
+
+	if (grp->i2c_mux_bit != 0xff) {
+		spin_lock_irqsave(priv->lock, flags);
+		val = readl(priv->base + LS_I2C_MUX_REG);
+		if (grp->i2c_mux_val) {
+			val |= BIT(grp->i2c_mux_bit);
+		} else {
+			val &= ~BIT(grp->i2c_mux_bit);
+		}
+		writel(val, priv->base + LS_I2C_MUX_REG);
+		spin_unlock_irqrestore(priv->lock, flags);
+	}
+
+	if (!strncmp(fn->name, "i2c", 3)) {
+		unsigned int bus = 0;
+		const char *p = fn->name + 3;
+		u32 shift, mask;
+
+		while (*p >= '0' && *p <= '9') {
+			bus = bus * 10 + (*p++ - '0');
+		}
+		spin_lock_irqsave(priv->lock, flags);
+		if (bus <= 11) {
+			shift = 2 * bus + 8;
+			mask = LS_I2C_PAD_IE_MASK << shift;
+			val = readl(priv->base + LS_ANA_PAD_IE_5);
+			val &= ~mask;
+			val |= mask;
+			writel(val, priv->base + LS_ANA_PAD_IE_5);
+		} else {
+			shift = 2 * (bus - 12);
+			mask = LS_I2C_PAD_IE_MASK << shift;
+			val = readl(priv->base + LS_ANA_PAD_IE_2);
+			val &= ~mask;
+			val |= mask;
+			writel(val, priv->base + LS_ANA_PAD_IE_2);
+		}
+		spin_unlock_irqrestore(priv->lock, flags);
+	}
+
+	if (!strcmp(fn->name, "rgmii0")) {
+		int b;
+
+		spin_lock_irqsave(priv->lock, flags);
+		val = readl(priv->base + LS_RGMII0_CTRL_REG);
+		val &= ~LS_RGMII0_CTRL_MASK;
+		writel(val, priv->base + LS_RGMII0_CTRL_REG);
+		for (b = 0; b < 4; b++) {
+			val = readl(priv->base +
+				    LS_DS_REG(b, LS_RGMII0_DS_GRP));
+			val &= ~LS_RGMII0_DS_MASK;
+			val |= LS_RGMII0_DS_MASK;
+			writel(val, priv->base +
+			       LS_DS_REG(b, LS_RGMII0_DS_GRP));
+		}
+		spin_unlock_irqrestore(priv->lock, flags);
+	}
+
+	return 0;
+}
+
 static int ls_set_mux(struct pinctrl_dev *pctldev,
 		      unsigned int function_selector,
 		      unsigned int group_selector)
@@ -2552,60 +2627,7 @@ static int ls_set_mux(struct pinctrl_dev *pctldev,
 		spin_unlock_irqrestore(priv->lock, flags);
 	}
 
-	if (grp->i2c_mux_bit != 0xff) {
-		unsigned long flags;
-		u32 reg = 0x2c8;
-		u32 val;
-
-		spin_lock_irqsave(priv->lock, flags);
-		val = readl(priv->base + reg);
-		if (grp->i2c_mux_val) {
-			val |= BIT(grp->i2c_mux_bit);
-		} else {
-			val &= ~BIT(grp->i2c_mux_bit);
-		}
-		writel(val, priv->base + reg);
-		spin_unlock_irqrestore(priv->lock, flags);
-	}
-
-	if (!strncmp(fn->name, "i2c", 3)) {
-		unsigned int bus = 0;
-		const char *p = fn->name + 3;
-		unsigned long flags;
-		u32 val;
-
-		while (*p >= '0' && *p <= '9')
-			bus = bus * 10 + (*p++ - '0');
-		spin_lock_irqsave(priv->lock, flags);
-		if (bus <= 11) {
-			val = readl(priv->base + LS_ANA_PAD_IE_5);
-			writel(val | (3u << (2 * bus + 8)),
-			       priv->base + LS_ANA_PAD_IE_5);
-		} else {
-			val = readl(priv->base + LS_ANA_PAD_IE_2);
-			writel(val | (3u << (2 * (bus - 12))),
-			       priv->base + LS_ANA_PAD_IE_2);
-		}
-		spin_unlock_irqrestore(priv->lock, flags);
-	}
-
-	if (!strcmp(fn->name, "rgmii0")) {
-		unsigned long flags;
-		u32 val;
-		int b;
-
-		spin_lock_irqsave(priv->lock, flags);
-		val = readl(priv->base + 0xfc);
-		writel(val & ~0x003fc000, priv->base + 0xfc);
-		for (b = 0; b < 4; b++) {
-			val = readl(priv->base + LS_DS_REG(b, 4));
-			writel(val | 0x003fff00,
-			       priv->base + LS_DS_REG(b, 4));
-		}
-		spin_unlock_irqrestore(priv->lock, flags);
-	}
-
-	return 0;
+	return ls_apply_pad_quirk(priv, fn, grp);
 }
 
 static int ls_pin_request(struct pinctrl_dev *pctldev, unsigned int offset)

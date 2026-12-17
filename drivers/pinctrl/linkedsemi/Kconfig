@@ -6,6 +6,6 @@ config PINCTRL_LS2010
 	select PINCONF
 	select GENERIC_PINCONF
 	select PINMUX
-	select LINKEDEMI_SYSC
+	select LINKEDSEMI_SYSC
 	help
 	  Pin control driver for the LinkedSemi LS2010 SoC.
