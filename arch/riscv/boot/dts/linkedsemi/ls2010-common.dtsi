@@ -908,7 +908,8 @@
 			bus-width = <8>;
 			non-removable;
 			cap-mmc-highspeed;
-			max-frequency = <50000000>;
+			mmc-hs400-1_8v;
+			max-frequency = <200000000>;
 			sdhci-caps-mask = <0x00000002 0x18500000>;
 			linkedsemi,pipe-sys = <&pipe_syscon>;
 			vqmmc-supply = <&emmc_vqmmc>;

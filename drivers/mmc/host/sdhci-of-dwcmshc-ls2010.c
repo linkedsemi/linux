@@ -39,10 +39,11 @@
 #define DWCMSHC_EMMC_RST_N		BIT(2)
 #define DWCMSHC_EMMC_RST_N_OE		BIT(3)
 
+#define DWCMSHC_LS_CTRL_HS400		0x7
 #define DWCMSHC_LS_PIPE_TX_CFG		0x144
 #define DWCMSHC_LS_PIPE_TAP		0x148
 #define DWCMSHC_LS_PIPE_CTRL		0x14c
-#define DWCMSHC_LS_TAP_PRELOAD		(BIT(22) | BIT(7))
+#define DWCMSHC_LS_TAP_PRELOAD		(BIT(18) | BIT(7))
 #define DWCMSHC_LS_TX_SRC_HZ		200000000u
 #define DWCMSHC_LS_MAX_HZ		50000000u
 #define DWCMSHC_LS_INIT_HZ		400000u
@@ -362,10 +363,7 @@ static void dwcmshc_ls_set_clock(struct sdhci_host *host, unsigned int clock)
 	}
 
 	if (clock > DWCMSHC_LS_MAX_HZ) {
-		dev_err(mmc_dev(host->mmc),
-			"clock %u Hz exceeds supported %u Hz\n",
-			clock, DWCMSHC_LS_MAX_HZ);
-		return;
+		clock = DWCMSHC_LS_MAX_HZ;
 	}
 
 	tx_clk = priv->clks[4].clk;
@@ -803,26 +801,14 @@ err:
 static void dwcmshc_ls_postinit(struct sdhci_host *host,
 				struct dwcmshc_priv *dwc_priv)
 {
-	struct device *dev = mmc_dev(host->mmc);
 	struct linkedsemi_priv *priv = dwc_priv->priv;
-	u32 max_hz;
 
 	if (!priv) {
 		return;
 	}
 
 	host->mmc->caps &= ~(MMC_CAP_SD_HIGHSPEED | MMC_CAP_UHS);
-	host->mmc->caps2 &= ~(MMC_CAP2_HS200 | MMC_CAP2_HS400 |
-			      MMC_CAP2_HS400_ES);
-
-	if (!device_property_read_u32(dev, "max-frequency", &max_hz) &&
-	    max_hz > DWCMSHC_LS_MAX_HZ) {
-		dev_err(dev, "max-frequency %u Hz exceeds supported %u Hz\n",
-			max_hz, DWCMSHC_LS_MAX_HZ);
-	}
-
-	host->mmc->f_max = min_t(unsigned int, host->mmc->f_max,
-				 DWCMSHC_LS_MAX_HZ);
+	host->mmc->caps2 &= ~MMC_CAP2_HS400_ES;
 }
 
 static unsigned int dwcmshc_get_max_clock(struct sdhci_host *host)
@@ -862,7 +848,11 @@ static void dwcmshc_ls_set_uhs_signaling(struct sdhci_host *host,
 	struct dwcmshc_priv *priv = sdhci_pltfm_priv(pltfm_host);
 	u16 ctrl_2;
 
-	if (timing != MMC_TIMING_LEGACY && timing != MMC_TIMING_MMC_HS) {
+	if (timing != MMC_TIMING_LEGACY &&
+	    timing != MMC_TIMING_MMC_HS &&
+	    timing != MMC_TIMING_MMC_DDR52 &&
+	    timing != MMC_TIMING_MMC_HS200 &&
+	    timing != MMC_TIMING_MMC_HS400) {
 		dev_err(mmc_dev(host->mmc),
 			"unsupported timing %u, falling back to legacy\n",
 			timing);
@@ -873,6 +863,16 @@ static void dwcmshc_ls_set_uhs_signaling(struct sdhci_host *host,
 	ctrl_2 &= ~SDHCI_CTRL_UHS_MASK;
 	if (timing == MMC_TIMING_MMC_HS) {
 		ctrl_2 |= SDHCI_CTRL_UHS_SDR25;
+	} else if (timing == MMC_TIMING_MMC_DDR52) {
+		ctrl_2 |= SDHCI_CTRL_UHS_DDR50;
+	} else if (timing == MMC_TIMING_MMC_HS200) {
+		ctrl_2 |= SDHCI_CTRL_UHS_SDR104;
+	} else if (timing == MMC_TIMING_MMC_HS400) {
+		u16 emmc_ctrl = sdhci_readw(host, DWCMSHC_LS_EMMC_CTRL_R);
+
+		emmc_ctrl |= DWCMSHC_CARD_IS_EMMC;
+		sdhci_writew(host, emmc_ctrl, DWCMSHC_LS_EMMC_CTRL_R);
+		ctrl_2 |= DWCMSHC_LS_CTRL_HS400;
 	} else {
 		ctrl_2 |= SDHCI_CTRL_UHS_SDR12;
 	}
@@ -883,6 +883,11 @@ static void dwcmshc_ls_set_uhs_signaling(struct sdhci_host *host,
 	sdhci_writew(host, ctrl_2, SDHCI_HOST_CONTROL2);
 }
 
+static int dwcmshc_ls_execute_tuning(struct sdhci_host *host, u32 opcode)
+{
+	return opcode == MMC_SEND_TUNING_BLOCK_HS200 ? 0 : -EINVAL;
+}
+
 static const struct sdhci_ops sdhci_dwcmshc_ls_ops = {
 	.set_clock		= dwcmshc_ls_set_clock,
 	.set_bus_width		= sdhci_set_bus_width,
@@ -890,6 +895,7 @@ static const struct sdhci_ops sdhci_dwcmshc_ls_ops = {
 	.get_max_clock		= dwcmshc_get_max_clock,
 	.reset			= dwcmshc_ls_sdhci_reset,
 	.adma_write_desc	= dwcmshc_adma_write_desc,
+	.platform_execute_tuning = dwcmshc_ls_execute_tuning,
 };
 
 static const struct sdhci_pltfm_data sdhci_dwcmshc_ls_pdata = {
