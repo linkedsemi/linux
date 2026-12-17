@@ -46,6 +46,11 @@ struct ls2010_reset_reg {
 	bool pair;
 };
 
+#define LS2010_AGGR_AXI_TOP_RST_OFF	0xac
+#define LS2010_AGGR_AXI_TOP_RST_BIT	5
+#define LS2010_AGGR_AHB_TOP_RST_OFF	0xbc
+#define LS2010_AGGR_AHB_TOP_RST_BIT	1
+
 #define LS2010_PIPE_RESET_AXI_TOP	23
 #define LS2010_PIPE_RESET_AHB_TOP	24
 
@@ -108,9 +113,9 @@ static int ls2010_reset_resolve(struct ls2010_reset *rst, unsigned long id,
 			return -EINVAL;
 		}
 		reg->map = rst->base_top;
-		reg->off = 0xac;
-		reg->clr_off = 0xac;
-		reg->bit = BIT(5);
+		reg->off = LS2010_AGGR_AXI_TOP_RST_OFF;
+		reg->clr_off = LS2010_AGGR_AXI_TOP_RST_OFF;
+		reg->bit = BIT(LS2010_AGGR_AXI_TOP_RST_BIT);
 		reg->pair = false;
 		return 0;
 	}
@@ -120,9 +125,9 @@ static int ls2010_reset_resolve(struct ls2010_reset *rst, unsigned long id,
 			return -EINVAL;
 		}
 		reg->map = rst->base_top;
-		reg->off = 0xbc;
-		reg->clr_off = 0xbc;
-		reg->bit = BIT(1);
+		reg->off = LS2010_AGGR_AHB_TOP_RST_OFF;
+		reg->clr_off = LS2010_AGGR_AHB_TOP_RST_OFF;
+		reg->bit = BIT(LS2010_AGGR_AHB_TOP_RST_BIT);
 		reg->pair = false;
 		return 0;
 	}
