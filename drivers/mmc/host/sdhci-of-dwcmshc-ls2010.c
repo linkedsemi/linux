@@ -39,13 +39,11 @@
 #define DWCMSHC_EMMC_RST_N		BIT(2)
 #define DWCMSHC_EMMC_RST_N_OE		BIT(3)
 
-#define DWCMSHC_LS_CTRL_HS400		0x7
 #define DWCMSHC_LS_PIPE_TX_CFG		0x144
 #define DWCMSHC_LS_PIPE_TAP		0x148
 #define DWCMSHC_LS_PIPE_CTRL		0x14c
 #define DWCMSHC_LS_TAP_PRELOAD		(BIT(18) | BIT(7))
 #define DWCMSHC_LS_TX_SRC_HZ		200000000u
-#define DWCMSHC_LS_MAX_HZ		50000000u
 #define DWCMSHC_LS_INIT_HZ		400000u
 #define DWCMSHC_LS_RESET_PULSE_US	1
 #define DWCMSHC_LS_RST_LOW_MIN_US	1000
@@ -53,6 +51,9 @@
 #define DWCMSHC_LS_VQMMC_UV		1800000
 #define DWCMSHC_LS_INT_STABLE_POLL_US	10
 #define DWCMSHC_LS_INT_STABLE_TIMEOUT_US	20000
+#define DWCMSHC_LS_DDR52_DEFAULT_TX	54u
+#define DWCMSHC_LS_DDR52_DEFAULT_RX	16u
+#define DWCMSHC_LS_HS200_TX_TAP		54u
 
 #define FLAG_IO_FIXED_1V8		BIT(0)
 
@@ -64,6 +65,10 @@ struct linkedsemi_priv {
 	bool clks_enabled;
 	bool parents_changed;
 	bool clk_saved;
+	u8 ddr52_tx;
+	u8 ddr52_rx;
+	u32 hs200_tap;
+	bool hs200_tap_valid;
 	struct regmap *pipe;
 	spinlock_t *lock;
 	u8 rst_state[6];
@@ -104,6 +109,7 @@ struct dwcmshc_ls_gear {
 	u32 tap;
 	u32 rx_src;
 	u32 rx_div;
+	bool ddr;
 };
 
 static const char * const dwcmshc_ls_clk_names[] = {
@@ -122,22 +128,35 @@ static const char * const dwcmshc_ls_rst_names[] = {
 #define DWCMSHC_LS_GEAR_50M_TAP		0x00020436u
 #define DWCMSHC_LS_GEAR_50M_RX_SRC	2u
 #define DWCMSHC_LS_GEAR_50M_RX_DIV	3u
+#define DWCMSHC_LS_GEAR_DDR52_50M_TX_CFG	0x04000000u
+#define DWCMSHC_LS_GEAR_DDR52_50M_TAP		0x00008436u
+#define DWCMSHC_LS_GEAR_DDR52_50M_RX_SRC	2u
+#define DWCMSHC_LS_GEAR_DDR52_50M_RX_DIV	3u
 
 static const struct dwcmshc_ls_gear dwcmshc_ls_gears[] = {
 	{ 25000000u, DWCMSHC_LS_GEAR_25M_TX_CFG, DWCMSHC_LS_GEAR_25M_TAP,
-	  DWCMSHC_LS_GEAR_25M_RX_SRC, DWCMSHC_LS_GEAR_25M_RX_DIV },
+	  DWCMSHC_LS_GEAR_25M_RX_SRC, DWCMSHC_LS_GEAR_25M_RX_DIV, false },
 	{ 50000000u, DWCMSHC_LS_GEAR_50M_TX_CFG, DWCMSHC_LS_GEAR_50M_TAP,
-	  DWCMSHC_LS_GEAR_50M_RX_SRC, DWCMSHC_LS_GEAR_50M_RX_DIV },
+	  DWCMSHC_LS_GEAR_50M_RX_SRC, DWCMSHC_LS_GEAR_50M_RX_DIV, false },
+	{ 50000000u, DWCMSHC_LS_GEAR_DDR52_50M_TX_CFG,
+	  DWCMSHC_LS_GEAR_DDR52_50M_TAP, DWCMSHC_LS_GEAR_DDR52_50M_RX_SRC,
+	  DWCMSHC_LS_GEAR_DDR52_50M_RX_DIV, true },
 };
 
-static const struct dwcmshc_ls_gear *dwcmshc_ls_gear(unsigned int hz)
+static const struct dwcmshc_ls_gear *dwcmshc_ls_gear(unsigned int hz,
+						     unsigned int timing)
 {
+	bool ddr = timing == MMC_TIMING_MMC_DDR52;
 	size_t i;
 
-	for (i = 0; i < ARRAY_SIZE(dwcmshc_ls_gears); i++)
+	for (i = 0; i < ARRAY_SIZE(dwcmshc_ls_gears); i++) {
+		if (dwcmshc_ls_gears[i].ddr != ddr) {
+			continue;
+		}
 		if (hz <= dwcmshc_ls_gears[i].max_hz) {
 			return &dwcmshc_ls_gears[i];
 		}
+	}
 
 	return NULL;
 }
@@ -249,14 +268,51 @@ static void dwcmshc_ls_sdhci_reset(struct sdhci_host *host, u8 mask)
 	}
 }
 
-static int dwcmshc_ls_phy_load(struct device *dev,
-				struct linkedsemi_priv *priv,
-				const struct dwcmshc_ls_gear *gear)
+static int dwcmshc_ls_pipe_tap_apply(struct linkedsemi_priv *priv, u32 tap)
 {
 	struct regmap *pipe = priv->pipe;
 	unsigned long flags;
 	u32 val;
 	int ret;
+
+	spin_lock_irqsave(priv->lock, flags);
+	ret = regmap_write(pipe, DWCMSHC_LS_PIPE_TAP,
+			   tap | DWCMSHC_LS_TAP_PRELOAD);
+	if (!ret) {
+		ret = regmap_write(pipe, DWCMSHC_LS_PIPE_TAP, tap);
+	}
+	if (!ret) {
+		ret = regmap_write(pipe, DWCMSHC_LS_PIPE_CTRL, 0);
+	}
+	if (!ret) {
+		ret = regmap_read(pipe, DWCMSHC_LS_PIPE_TAP, &val);
+	}
+	spin_unlock_irqrestore(priv->lock, flags);
+	if (ret) {
+		return ret;
+	}
+	if (val != tap) {
+		return -EIO;
+	}
+	return 0;
+}
+
+static int dwcmshc_ls_phy_load(struct device *dev,
+				struct linkedsemi_priv *priv,
+				const struct dwcmshc_ls_gear *gear,
+				unsigned int timing)
+{
+	struct regmap *pipe = priv->pipe;
+	unsigned long flags;
+	u32 tap = gear->tap;
+	u32 val;
+	int ret;
+
+	if (timing == MMC_TIMING_MMC_DDR52) {
+		tap = ((u32)priv->ddr52_rx << 11) | BIT(10) | priv->ddr52_tx;
+	} else if (timing == MMC_TIMING_MMC_HS200 && priv->hs200_tap_valid) {
+		tap = priv->hs200_tap;
+	}
 
 	spin_lock_irqsave(priv->lock, flags);
 	ret = regmap_write(pipe, DWCMSHC_LS_PIPE_TX_CFG, gear->tx_cfg);
@@ -265,12 +321,12 @@ static int dwcmshc_ls_phy_load(struct device *dev,
 		goto out;
 	}
 	ret = regmap_write(pipe, DWCMSHC_LS_PIPE_TAP,
-			   gear->tap | DWCMSHC_LS_TAP_PRELOAD);
+			   tap | DWCMSHC_LS_TAP_PRELOAD);
 	if (ret) {
 		dev_err(dev, "delay line preload write failed: %d\n", ret);
 		goto out;
 	}
-	ret = regmap_write(pipe, DWCMSHC_LS_PIPE_TAP, gear->tap);
+	ret = regmap_write(pipe, DWCMSHC_LS_PIPE_TAP, tap);
 	if (ret) {
 		dev_err(dev, "delay line tap write failed: %d\n", ret);
 		goto out;
@@ -296,7 +352,7 @@ static int dwcmshc_ls_phy_load(struct device *dev,
 		dev_err(dev, "delay line tap read failed: %d\n", ret);
 		goto out;
 	}
-	if (val != gear->tap) {
+	if (val != tap) {
 		dev_err(dev, "delay line tap mismatch: 0x%x\n", val);
 		ret = -EIO;
 	}
@@ -362,10 +418,6 @@ static void dwcmshc_ls_set_clock(struct sdhci_host *host, unsigned int clock)
 		return;
 	}
 
-	if (clock > DWCMSHC_LS_MAX_HZ) {
-		clock = DWCMSHC_LS_MAX_HZ;
-	}
-
 	tx_clk = priv->clks[4].clk;
 	rx_clk = priv->clks[5].clk;
 	old_rx_parent = clk_get_parent(priv->rx_mux);
@@ -392,7 +444,7 @@ static void dwcmshc_ls_set_clock(struct sdhci_host *host, unsigned int clock)
 		dev_err(mmc_dev(host->mmc), "tx clk rate is zero\n");
 		goto fail;
 	}
-	gear = dwcmshc_ls_gear(base);
+	gear = dwcmshc_ls_gear(base, host->timing);
 	if (!gear) {
 		err = -EINVAL;
 		dev_err(mmc_dev(host->mmc),
@@ -452,7 +504,8 @@ static void dwcmshc_ls_set_clock(struct sdhci_host *host, unsigned int clock)
 	host->mmc->actual_clock = base;
 
 	if (priv->pipe) {
-		err = dwcmshc_ls_phy_load(mmc_dev(host->mmc), priv, gear);
+		err = dwcmshc_ls_phy_load(mmc_dev(host->mmc), priv, gear,
+					  host->timing);
 		if (err) {
 			goto fail;
 		}
@@ -802,13 +855,31 @@ static void dwcmshc_ls_postinit(struct sdhci_host *host,
 				struct dwcmshc_priv *dwc_priv)
 {
 	struct linkedsemi_priv *priv = dwc_priv->priv;
+	struct device *dev = mmc_dev(host->mmc);
+	bool has_ddr18;
+	bool has_hs200;
 
 	if (!priv) {
 		return;
 	}
 
+	has_ddr18 = device_property_read_bool(dev, "mmc-ddr-1_8v");
+	has_hs200 = device_property_read_bool(dev, "mmc-hs200-1_8v");
+
 	host->mmc->caps &= ~(MMC_CAP_SD_HIGHSPEED | MMC_CAP_UHS);
-	host->mmc->caps2 &= ~MMC_CAP2_HS400_ES;
+	host->mmc->caps2 &= ~(MMC_CAP2_HS400 | MMC_CAP2_HS400_ES);
+	if (has_hs200) {
+		host->mmc->caps2 &= ~MMC_CAP2_HS200_1_2V_SDR;
+		host->mmc->caps2 |= MMC_CAP2_HS200_1_8V_SDR;
+	} else {
+		host->mmc->caps2 &= ~MMC_CAP2_HS200;
+	}
+	if (has_ddr18) {
+		host->mmc->caps &= ~(MMC_CAP_3_3V_DDR | MMC_CAP_1_2V_DDR);
+		host->mmc->caps |= MMC_CAP_1_8V_DDR;
+	} else {
+		host->mmc->caps &= ~MMC_CAP_DDR;
+	}
 }
 
 static unsigned int dwcmshc_get_max_clock(struct sdhci_host *host)
@@ -851,8 +922,7 @@ static void dwcmshc_ls_set_uhs_signaling(struct sdhci_host *host,
 	if (timing != MMC_TIMING_LEGACY &&
 	    timing != MMC_TIMING_MMC_HS &&
 	    timing != MMC_TIMING_MMC_DDR52 &&
-	    timing != MMC_TIMING_MMC_HS200 &&
-	    timing != MMC_TIMING_MMC_HS400) {
+	    timing != MMC_TIMING_MMC_HS200) {
 		dev_err(mmc_dev(host->mmc),
 			"unsupported timing %u, falling back to legacy\n",
 			timing);
@@ -867,12 +937,6 @@ static void dwcmshc_ls_set_uhs_signaling(struct sdhci_host *host,
 		ctrl_2 |= SDHCI_CTRL_UHS_DDR50;
 	} else if (timing == MMC_TIMING_MMC_HS200) {
 		ctrl_2 |= SDHCI_CTRL_UHS_SDR104;
-	} else if (timing == MMC_TIMING_MMC_HS400) {
-		u16 emmc_ctrl = sdhci_readw(host, DWCMSHC_LS_EMMC_CTRL_R);
-
-		emmc_ctrl |= DWCMSHC_CARD_IS_EMMC;
-		sdhci_writew(host, emmc_ctrl, DWCMSHC_LS_EMMC_CTRL_R);
-		ctrl_2 |= DWCMSHC_LS_CTRL_HS400;
 	} else {
 		ctrl_2 |= SDHCI_CTRL_UHS_SDR12;
 	}
@@ -885,7 +949,74 @@ static void dwcmshc_ls_set_uhs_signaling(struct sdhci_host *host,
 
 static int dwcmshc_ls_execute_tuning(struct sdhci_host *host, u32 opcode)
 {
-	return opcode == MMC_SEND_TUNING_BLOCK_HS200 ? 0 : -EINVAL;
+	struct sdhci_pltfm_host *pltfm_host = sdhci_priv(host);
+	struct dwcmshc_priv *dwc_priv = sdhci_pltfm_priv(pltfm_host);
+	struct linkedsemi_priv *priv = dwc_priv ? dwc_priv->priv : NULL;
+	const struct dwcmshc_ls_gear *gear;
+	unsigned int timing = host->timing;
+	int best_start = 0;
+	int best_len = 0;
+	int cur_start = 0;
+	int cur_len = 0;
+	int restore_ret;
+	int rx;
+	int ret;
+	u32 tap;
+	u32 final_tap;
+	u32 restore_tap;
+
+	if (opcode != MMC_SEND_TUNING_BLOCK_HS200) {
+		return -EINVAL;
+	}
+	host->mmc->retune_period = 0;
+	if (!priv || !priv->pipe) {
+		return -EIO;
+	}
+
+	for (rx = 0; rx < 128; rx++) {
+		tap = ((u32)rx << 11) | BIT(10) | DWCMSHC_LS_HS200_TX_TAP;
+		ret = dwcmshc_ls_pipe_tap_apply(priv, tap);
+		if (ret) {
+			goto restore;
+		}
+		if (!mmc_send_tuning(host->mmc, opcode, NULL)) {
+			if (!cur_len) {
+				cur_start = rx;
+			}
+			cur_len++;
+			if (cur_len > best_len) {
+				best_len = cur_len;
+				best_start = cur_start;
+			}
+		} else {
+			cur_len = 0;
+		}
+	}
+
+	if (!best_len) {
+		ret = -EIO;
+		goto restore;
+	}
+
+	rx = best_start + best_len / 2;
+	final_tap = ((u32)rx << 11) | BIT(10) | DWCMSHC_LS_HS200_TX_TAP;
+	ret = dwcmshc_ls_pipe_tap_apply(priv, final_tap);
+	if (ret) {
+		goto restore;
+	}
+	priv->hs200_tap = final_tap;
+	priv->hs200_tap_valid = true;
+	return 0;
+
+restore:
+	priv->hs200_tap_valid = false;
+	gear = dwcmshc_ls_gear(clk_get_rate(priv->clks[4].clk), timing);
+	restore_tap = gear ? gear->tap : DWCMSHC_LS_GEAR_50M_TAP;
+	restore_ret = dwcmshc_ls_pipe_tap_apply(priv, restore_tap);
+	if (restore_ret) {
+		ret = restore_ret;
+	}
+	return ret;
 }
 
 static const struct sdhci_ops sdhci_dwcmshc_ls_ops = {
@@ -1039,10 +1170,11 @@ static int dwcmshc_ls_resume(struct device *dev)
 			const struct dwcmshc_ls_gear *gear;
 			unsigned long tx_rate = clk_get_rate(priv->clks[4].clk);
 
-			gear = dwcmshc_ls_gear(tx_rate);
+			gear = dwcmshc_ls_gear(tx_rate, host->timing);
 			if (gear) {
 				ret = dwcmshc_ls_phy_load(mmc_dev(host->mmc), priv,
-							  gear);
+							  gear,
+							  host->timing);
 				if (ret) {
 					dev_warn(mmc_dev(host->mmc),
 						 "failed to restore delay line: %d\n",
@@ -1064,6 +1196,34 @@ static const struct dev_pm_ops dwcmshc_ls_pmops = {
 	SYSTEM_SLEEP_PM_OPS(dwcmshc_ls_suspend, dwcmshc_ls_resume)
 	RUNTIME_PM_OPS(dwcmshc_ls_runtime_suspend, dwcmshc_ls_runtime_resume, NULL)
 };
+
+static int dwcmshc_ls_parse_ddr52_delay(struct device *dev,
+					struct linkedsemi_priv *priv)
+{
+	u32 vals[2];
+	int count;
+	int ret;
+
+	priv->ddr52_tx = DWCMSHC_LS_DDR52_DEFAULT_TX;
+	priv->ddr52_rx = DWCMSHC_LS_DDR52_DEFAULT_RX;
+	if (!device_property_present(dev, "mmc-ddr52-delay")) {
+		return 0;
+	}
+	count = device_property_count_u32(dev, "mmc-ddr52-delay");
+	if (count != 2) {
+		return -EINVAL;
+	}
+	ret = device_property_read_u32_array(dev, "mmc-ddr52-delay", vals, 2);
+	if (ret) {
+		return -EINVAL;
+	}
+	if (vals[0] > 127u || vals[1] > 127u) {
+		return -EINVAL;
+	}
+	priv->ddr52_tx = vals[0];
+	priv->ddr52_rx = vals[1];
+	return 0;
+}
 
 static int dwcmshc_ls_probe(struct platform_device *pdev)
 {
@@ -1105,6 +1265,10 @@ static int dwcmshc_ls_probe(struct platform_device *pdev)
 	}
 
 	ls_priv = priv->priv;
+	err = dwcmshc_ls_parse_ddr52_delay(dev, ls_priv);
+	if (err) {
+		goto err_res;
+	}
 	pltfm_host->clk = ls_priv->clks[2].clk;
 
 	caps = sdhci_readl(host, SDHCI_CAPABILITIES);

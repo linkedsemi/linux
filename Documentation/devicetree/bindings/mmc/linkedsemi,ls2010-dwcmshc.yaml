@@ -9,8 +9,9 @@ title: Linkedsemi LS2010 DWC MSHC SDHCI controller
 description: |
   The LS2010 eMMC host is a Synopsys DWC MSHC SDHCI controller with
   Linkedsemi clock, reset, pin control and PIPE delay-line glue. The host
-  supports the eMMC high-speed and HS400 DDR modes on a fixed 1.8 V I/O
-  supply, with the card clock limited to 50 MHz.
+  supports eMMC high-speed SDR and DDR52 modes on a fixed 1.8 V I/O
+  supply, with optional HS200 through the standard mmc-hs200-1_8v
+  property and a card clock limited to 52 MHz.
 
 maintainers:
   - Linkedsemi Software <support@linkedsemi.com>
@@ -74,6 +75,27 @@ properties:
     type: boolean
     description: Indicates that the eMMC I/O supply is fixed at 1.8 V.
 
+  mmc-ddr-1_8v:
+    $ref: /schemas/types.yaml#/definitions/flag
+    description: eMMC high-speed DDR mode (1.8V I/O) is supported.
+
+  mmc-hs200-1_8v:
+    $ref: /schemas/types.yaml#/definitions/flag
+    description: eMMC HS200 mode (1.8V I/O) is supported.
+
+  mmc-ddr52-delay:
+    $ref: /schemas/types.yaml#/definitions/uint32-array
+    description:
+      DDR52 PHY delay-line tap indices as a pair of 32-bit values
+      <tx_delay rx_delay>. TX and RX taps are 7-bit indices in the
+      range 0 to 127.
+    minItems: 2
+    maxItems: 2
+    items:
+      - minimum: 0
+        maximum: 127
+      - minimum: 0
+        maximum: 127
 required:
   - compatible
   - reg
@@ -105,8 +127,9 @@ examples:
         bus-width = <8>;
         non-removable;
         cap-mmc-highspeed;
-        mmc-hs400-1_8v;
-        max-frequency = <200000000>;
+        mmc-ddr-1_8v;
+        mmc-ddr52-delay = <54 16>;
+        max-frequency = <52000000>;
         linkedsemi,pipe-sys = <&pipe_syscon>;
         linkedsemi,io-fixed-1v8;
     };
