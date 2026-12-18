@@ -1,7 +1,7 @@
 #ifndef __LINKEDSEMI_JPEG_QE_TABLE_H__
 #define __LINKEDSEMI_JPEG_QE_TABLE_H__
 
-const uint16_t qetable[] = {
+static const uint16_t qetable[] = {
 	0x0b33,
 	0x02ab,
 	0x0200,

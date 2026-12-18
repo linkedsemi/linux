@@ -1,7 +1,7 @@
 #ifndef __LINKEDSEMI_JPEG_H_TABLE_H__
 #define __LINKEDSEMI_JPEG_H_TABLE_H__
 
-const uint16_t htable[] = {
+static const uint16_t htable[] = {
 	0x100,
 	0x101,
 	0x204,
