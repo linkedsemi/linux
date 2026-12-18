@@ -19,4 +19,11 @@ config DW_EDMA_PCIE
 	  eDMA controller and an endpoint PCIe device. This also serves
 	  as a reference design to whom desires to use this IP.
 
+config DW_EDMA_PLAT
+	tristate "linkedsemi pcie dma platform driver"
+	depends on OF
+	help
+	  Provides a glue-logic between the Synopsys DesignWare eDMA
+	  controller and a platform device described in the device tree.
+
 endif # DW_EDMA

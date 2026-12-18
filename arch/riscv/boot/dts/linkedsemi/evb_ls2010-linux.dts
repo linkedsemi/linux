@@ -67,6 +67,8 @@
 &adc0 { status = "okay"; };
 &adc1 { status = "okay"; };
 &adc2 { status = "okay"; };
+&pcie0_dma { status = "okay"; };
+&pcie1_dma { status = "okay"; };
 // &ls_mmbi { status = "okay"; };
 &peci0 { status = "okay"; };
 &trng0 { status = "okay"; };

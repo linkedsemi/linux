@@ -928,6 +928,30 @@
 			};
 		};
 
+		pcie0_dma: dma-controller@90380000 {
+			compatible = "linkedsemi,dw-edma";
+			reg = <0x0 0x90380000 0x0 0x1000>;
+			interrupts = <198 4>;
+			interrupt-names = "dma";
+			dma-wr-channels = <8>;
+			dma-rd-channels = <8>;
+			/* 通道号：0-7 写通道，8-15 读通道 */
+			#dma-cells = <1>;
+			status = "disabled";
+		};
+
+		pcie1_dma: dma-controller@90780000 {
+			compatible = "linkedsemi,dw-edma";
+			reg = <0x0 0x90780000 0x0 0x1000>;
+			interrupts = <206 4>;
+			interrupt-names = "dma";
+			dma-wr-channels = <8>;
+			dma-rd-channels = <8>;
+			/* 通道号：0-7 写通道，8-15 读通道 */
+			#dma-cells = <1>;
+			status = "disabled";
+		};
+
 		fwqspi: spi@61000000 {
 			compatible = "linkedsemi,dwc-ssi-1.01a";
 			reg = <0x0 0x61000000 0x0 0x10000>;
