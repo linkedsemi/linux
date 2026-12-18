@@ -918,7 +918,7 @@
 		};
 
 		sgmii0: ethernet@65000000 {
-			compatible = "linkedsemi,ls2010-dwmac-sgmii";
+			compatible = "linkedsemi,ls2010-dwmac";
 			reg = <0x0 0x65000000 0x0 0x10000>;
 			interrupts = <13 4>;
 			interrupt-names = "macirq";
@@ -1004,7 +1004,7 @@
 		};
 
 		mac0: ethernet@95000000 {
-			compatible = "linkedsemi,ls2010-dwmac-rgmii";
+			compatible = "linkedsemi,ls2010-dwmac";
 			reg = <0x0 0x95000000 0x0 0x4000>;
 			interrupts = <101 4>;
 			interrupt-names = "macirq";

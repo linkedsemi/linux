@@ -18,9 +18,7 @@ maintainers:
 
 properties:
   compatible:
-    oneOf:
-      - const: linkedsemi,ls2010-dwmac-rgmii
-      - const: linkedsemi,ls2010-dwmac-sgmii
+    const: linkedsemi,ls2010-dwmac
 
   reg:
     maxItems: 1
@@ -70,6 +68,17 @@ properties:
         - rx
         - tx125
         - rx125
+
+  phy-mode:
+    description:
+      PHY interface mode. "sgmii" selects the SGMII SerDes and PCS path,
+      while the RGMII modes select the RGMII glue path.
+    enum:
+      - rgmii
+      - rgmii-id
+      - rgmii-rxid
+      - rgmii-txid
+      - sgmii
 
   snps,clk-csr:
     $ref: /schemas/types.yaml#/definitions/uint32
@@ -164,8 +173,8 @@ allOf:
   - $ref: ethernet-controller.yaml#
   - if:
       properties:
-        compatible:
-          const: linkedsemi,ls2010-dwmac-sgmii
+        phy-mode:
+          const: sgmii
     then:
       required:
         - linkedsemi,cpu1-sys
@@ -180,6 +189,7 @@ required:
   - compatible
   - reg
   - interrupts
+  - phy-mode
   - clocks
   - clock-names
   - resets
@@ -190,7 +200,7 @@ unevaluatedProperties: false
 examples:
   - |
     ethernet@95000000 {
-        compatible = "linkedsemi,ls2010-dwmac-rgmii";
+        compatible = "linkedsemi,ls2010-dwmac";
         reg = <0x0 0x95000000 0x0 0x4000>;
         interrupts = <101 4>;
         interrupt-names = "macirq";

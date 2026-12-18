@@ -661,7 +661,21 @@ static int ls2010_dwmac_probe(struct platform_device *pdev)
 
 	dwmac->dev = &pdev->dev;
 	dwmac->mac = stmmac_res.addr;
-	dwmac->is_sgmii = (uintptr_t)of_device_get_match_data(&pdev->dev) != 0;
+	switch (plat->phy_interface) {
+	case PHY_INTERFACE_MODE_SGMII:
+		dwmac->is_sgmii = true;
+		break;
+	case PHY_INTERFACE_MODE_RGMII:
+	case PHY_INTERFACE_MODE_RGMII_ID:
+	case PHY_INTERFACE_MODE_RGMII_RXID:
+	case PHY_INTERFACE_MODE_RGMII_TXID:
+		dwmac->is_sgmii = false;
+		break;
+	default:
+		return dev_err_probe(&pdev->dev, -EOPNOTSUPP,
+				     "unsupported phy-mode: %s\n",
+				     phy_modes(plat->phy_interface));
+	}
 	spin_lock_init(&dwmac->pcs_lock);
 	dwmac->sysc_lock = linkedsemi_sysc_lock();
 
@@ -837,8 +851,7 @@ static void ls2010_dwmac_remove(struct platform_device *pdev)
 }
 
 static const struct of_device_id ls2010_dwmac_match[] = {
-	{ .compatible = "linkedsemi,ls2010-dwmac-rgmii", .data = (void *)0 },
-	{ .compatible = "linkedsemi,ls2010-dwmac-sgmii", .data = (void *)1 },
+	{ .compatible = "linkedsemi,ls2010-dwmac" },
 	{ }
 };
 MODULE_DEVICE_TABLE(of, ls2010_dwmac_match);
