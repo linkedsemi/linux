@@ -471,6 +471,8 @@ static void dwc3_dev_event_reset(struct ls_vhub *vhub)
     vhub->address = 0;
     vhub->addr0_dev = NULL;
     vhub->suspended = false;
+    vhub->test_mode = false;
+    vhub->test_mode_nr = 0;
 
     /* reset ports */
     ls_vhub_bus_reset_ports(vhub);
@@ -650,6 +652,19 @@ static int ls_vhub_dev_status(struct ls_vhub *vhub, u16 wLength)
 static int ls_vhub_feature(struct ls_vhub *vhub, u16 wIndex, u16 wValue, bool is_set)
 {
     vhub_dbg_vhub(vhub, "%s hub feature\n", is_set ? "set" : "clr");
+
+    /* test selector is in wIndex high byte, USB 2.0 spec 9.4.9 */
+    if (wValue == USB_DEVICE_TEST_MODE) {
+        u16 selector = wIndex >> 8;
+
+        if (!is_set || (wIndex & 0xff) ||
+            selector < USB_TEST_J || selector > USB_TEST_FORCE_ENABLE)
+            return -EINVAL;
+
+        vhub->test_mode_nr = selector;
+        vhub->test_mode = true;
+    }
+
     return 0;
 }
 

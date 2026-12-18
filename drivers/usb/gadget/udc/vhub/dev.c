@@ -189,6 +189,8 @@ static int dwc3_ep0_handle_device(struct ls_vhub_dev *dev, struct usb_ctrlreques
         ret = -EINVAL;
         break;
     case USB_DEVICE_TEST_MODE:
+        /* only the hub itself supports test mode */
+        ret = -EINVAL;
         break;
     default:
         ret = -EINVAL;

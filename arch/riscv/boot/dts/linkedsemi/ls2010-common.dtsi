@@ -913,7 +913,7 @@
 
 		usb20: dwc3-usb@94200000 {
 			compatible = "snps,dwc3";
-			reg = <0x0 0x94200000 0x0 0x100000>;
+			reg = <0x0 0x94200000 0x0 0x80000>;
 			interrupts = <67 4>;
 			interrupt-names = "dwc3-host";
 			dr_mode = "host";

@@ -123,6 +123,7 @@
 #define DWC3_DCTL_ULSTCHNGREQ_MASK  (0x0f << 5)
 #define DWC3_DCTL_ULSTCHNGREQ(n)    (((n) << 5) & DWC3_DCTL_ULSTCHNGREQ_MASK)
 #define DWC3_DCTL_TSTCTRL_MASK      (0xf << 1)
+#define DWC3_DCTL_TSTCTRL(n)        (((n) << 1) & DWC3_DCTL_TSTCTRL_MASK)
 
 #define DWC3_DCFG_DEVSPD(n)         ((n) & 0x7)        /* [2:0] */
 #define DWC3_DCFG_DEVSPD_HS         0
@@ -483,6 +484,8 @@ struct ls_vhub {
     struct ls_vhub_ep_pool ep_pool;
     u8 address;
     bool suspended;
+    bool test_mode;
+    u8 test_mode_nr;
     struct ls_vhub_ctrl_ep common_ep0;
     struct ls_vhub_ctrl_ep ep0;
     struct ls_vhub_dev *addr0_dev;
