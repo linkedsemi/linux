@@ -193,8 +193,12 @@
 	spi_clk: spi-clock {
 		compatible = "fixed-clock";
 		#clock-cells = <0>;
-		clock-frequency = <50000000>;
-		/* 50 MHz: conservative estimate; reconcile with actual clock tree once confirmed. */
+		/*
+		 * Actual FWSPI SSI input clock is the AHB 400 MHz domain
+		 * (boot_ram sets FWSPI_SSI_CLK SW3=0x4, DIV=0); the driver
+		 * computes BAUDR from this value.
+		 */
+		clock-frequency = <400000000>;
 	};
 
 	i3c_clk: i3c-clock {
@@ -905,24 +909,25 @@
 			num-cs = <3>;
 			linkedsemi,internal-dma;
 			clocks = <&spi_clk>;
-			/* U-Boot dw_spi reads spi-max-frequency from this controller
-			 * node and defaults to 500KHz when absent
-			 * (drivers/spi/designware_spi.c), so spi-max-frequency must
-			 * live here.  Cap the fwqspi bus at 12.5MHz.
+			/* Linux dw_spi_mmio does not read spi-max-frequency from
+			 * the controller node: max_freq comes from the spi_clk
+			 * rate (400 MHz), and the actual bus speed is limited by
+			 * the child flash@0 node in ls2010-flash-layout.dtsi
+			 * (100 MHz).  U-Boot uses its own DTS (evb_ls2010.dts).
 			 */
-			spi-max-frequency = <12500000>;
 			pinctrl-names = "default";
 			pinctrl-0 = <&fwspi_pins>;
 			status = "disabled";
 		};
 
 		spi0: spi@62000000 {
-			compatible = "linkedsemi,dw-apb-ssi";
+			compatible = "linkedsemi,dwc-ssi-1.01a";
 			reg = <0x0 0x62000000 0x0 0x10000>;
 			interrupts = <5 4>;
 			#address-cells = <1>;
 			#size-cells = <0>;
 			num-cs = <3>;
+			linkedsemi,internal-dma;
 			pinctrl-names = "default";
 			pinctrl-0 = <&spi0_default>;
 			clocks = <&spi_clk>;
@@ -931,12 +936,14 @@
 			spidev@0 {
 				compatible = "rohm,dh2228fv";
 				reg = <0>;
-				spi-max-frequency = <50000000>;
+				/* 400 MHz / BAUDR 4 = 100 MHz. */
+				spi-max-frequency = <100000000>;
+				rx-sample-delay-ns = <10>;
 			};
 		};
 
 		spi1: spi@63000000 {
-			compatible = "linkedsemi,dw-apb-ssi";
+			compatible = "linkedsemi,dwc-ssi-1.01a";
 			reg = <0x0 0x63000000 0x0 0x10000>;
 			interrupts = <4 4>;
 			#address-cells = <1>;
@@ -950,7 +957,7 @@
 		};
 
 		spi2: spi@64000000 {
-			compatible = "linkedsemi,dw-apb-ssi";
+			compatible = "linkedsemi,dwc-ssi-1.01a";
 			reg = <0x0 0x64000000 0x0 0x10000>;
 			interrupts = <3 4>;
 			#address-cells = <1>;
@@ -964,7 +971,12 @@
 			spidev@0 {
 				compatible = "rohm,dh2228fv";
 				reg = <0>;
-				spi-max-frequency = <50000000>;
+				/*
+				 * No internal AXI DMA block on SPI2: PIO only.
+				 * Use 66.67 MHz (BAUDR 6), matching U-Boot.
+				 */
+				spi-max-frequency = <66666667>;
+				rx-sample-delay-ns = <10>;
 			};
 		};
 

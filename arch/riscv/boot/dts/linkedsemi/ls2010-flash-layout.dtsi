@@ -17,7 +17,16 @@
 	spidev@0 {
 		compatible = "rohm,dh2228fv";
 		reg = <0>;
-		spi-max-frequency = <50000000>;
+		/*
+		 * SPI1 (0x63000000) is exposed to userspace as raw spidev,
+		 * matching the U-Boot external-flash bus (spi2@63000000).
+		 * 400 MHz SSI input clock / BAUDR 4 = 100 MHz;
+		 * rx-sample-delay-ns = <10> gives RX_SAMPLE_DLY = 5
+		 * (12.5 ns).  Raw spidev uses the normal transfer path rather
+		 * than the SPI-NOR internal DMA mem-op path.
+		 */
+		spi-max-frequency = <100000000>;
+		rx-sample-delay-ns = <10>;
 	};
 };
 
@@ -25,9 +34,25 @@
 	flash@0 {
 		compatible = "jedec,spi-nor";
 		reg = <0>;
-		spi-max-frequency = <50000000>;
+		/*
+		 * 400 MHz SSI input clock / BAUDR 4 = 100 MHz.
+		 * rx-sample-delay-ns = <10> converts via the driver's integer
+		 * 2 ns unit (NSEC_PER_SEC / 400 MHz) to RX_SAMPLE_DLY = 5;
+		 * each hardware step is 2.5 ns (12.5 ns total).  Both delay
+		 * 4 (property 8) and 5 tested OK at 100 MHz.  Reads use the
+		 * HSSI internal AXI DMA path (1-1-2 selected); writes use the
+		 * normal 1-1-1 PIO path.
+		 */
+		spi-max-frequency = <100000000>;
+		rx-sample-delay-ns = <10>;
+		/*
+		 * tx=1 permits only 1-1-1 page program (0x12) and rejects
+		 * 1-1-4 PP (0x34); rx=2 selects the 1-1-2 read (0x3b) while
+		 * 1-1-4/1-4-4/1-2-2 are rejected by the RX/TX caps, so Linux
+		 * selects write 1-1-1 and read 1-1-2.
+		 */
 		spi-tx-bus-width = <1>;
-		spi-rx-bus-width = <1>;
+		spi-rx-bus-width = <2>;
 
 		partitions {
 			compatible = "fixed-partitions";
