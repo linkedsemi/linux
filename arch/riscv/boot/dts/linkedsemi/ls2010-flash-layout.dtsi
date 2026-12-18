@@ -21,12 +21,13 @@
 		 * SPI1 (0x63000000) is exposed to userspace as raw spidev,
 		 * matching the U-Boot external-flash bus (spi2@63000000).
 		 * 400 MHz SSI input clock / BAUDR 4 = 100 MHz;
-		 * rx-sample-delay-ns = <10> gives RX_SAMPLE_DLY = 5
-		 * (12.5 ns).  Raw spidev uses the normal transfer path rather
+		 * rx-sample-delay-steps = <5> writes RX_SAMPLE_DLY = 5
+		 * (5 × 2.5 ns = 12.5 ns).  Raw spidev uses
+		 * the normal transfer path rather
 		 * than the SPI-NOR internal DMA mem-op path.
 		 */
 		spi-max-frequency = <100000000>;
-		rx-sample-delay-ns = <10>;
+		rx-sample-delay-steps = <5>;
 	};
 };
 
@@ -36,15 +37,14 @@
 		reg = <0>;
 		/*
 		 * 400 MHz SSI input clock / BAUDR 4 = 100 MHz.
-		 * rx-sample-delay-ns = <10> converts via the driver's integer
-		 * 2 ns unit (NSEC_PER_SEC / 400 MHz) to RX_SAMPLE_DLY = 5;
-		 * each hardware step is 2.5 ns (12.5 ns total).  Both delay
-		 * 4 (property 8) and 5 tested OK at 100 MHz.  Reads use the
+		 * rx-sample-delay-steps = <5> writes RX_SAMPLE_DLY = 5 directly
+		 * (5 × 2.5 ns = 12.5 ns); both step 4 and 5 tested OK at 100 MHz.
+		 * Reads use the
 		 * HSSI internal AXI DMA path (1-1-2 selected); writes use the
 		 * normal 1-1-1 PIO path.
 		 */
 		spi-max-frequency = <100000000>;
-		rx-sample-delay-ns = <10>;
+		rx-sample-delay-steps = <5>;
 		/*
 		 * tx=1 permits only 1-1-1 page program (0x12) and rejects
 		 * 1-1-4 PP (0x34); rx=2 selects the 1-1-2 read (0x3b) while

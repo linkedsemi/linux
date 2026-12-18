@@ -1024,15 +1024,23 @@ static int dw_spi_setup(struct spi_device *spi)
 		if (!chip)
 			return -ENOMEM;
 		spi_set_ctldata(spi, chip);
-		/* Get specific / default rx-sample-delay */
+		/*
+		 * "rx-sample-delay-steps" is the raw RX_SAMPLE_DLY hardware
+		 * step count (ssi_clk cycles); "rx-sample-delay-ns" is kept
+		 * as a fallback with conversion using the real clock period.
+		 */
 		if (device_property_read_u32(&spi->dev,
-					     "rx-sample-delay-ns",
-					     &rx_sample_dly_ns) != 0)
-			/* Use default controller value */
-			rx_sample_dly_ns = dws->def_rx_sample_dly_ns;
-		chip->rx_sample_dly = DIV_ROUND_CLOSEST(rx_sample_dly_ns,
-							NSEC_PER_SEC /
-							dws->max_freq);
+					     "rx-sample-delay-steps",
+					     &chip->rx_sample_dly) != 0) {
+			if (device_property_read_u32(&spi->dev,
+						     "rx-sample-delay-ns",
+						     &rx_sample_dly_ns) != 0)
+				/* Use default controller value */
+				rx_sample_dly_ns = dws->def_rx_sample_dly_ns;
+			chip->rx_sample_dly = DIV_ROUND_CLOSEST_ULL(
+				(u64)rx_sample_dly_ns * dws->max_freq,
+				NSEC_PER_SEC);
+		}
 	}
 
 	/*

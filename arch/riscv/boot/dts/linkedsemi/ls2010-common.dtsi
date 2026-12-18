@@ -938,7 +938,7 @@
 				reg = <0>;
 				/* 400 MHz / BAUDR 4 = 100 MHz. */
 				spi-max-frequency = <100000000>;
-				rx-sample-delay-ns = <10>;
+				rx-sample-delay-steps = <5>;
 			};
 		};
 
@@ -976,7 +976,7 @@
 				 * Use 66.67 MHz (BAUDR 6), matching U-Boot.
 				 */
 				spi-max-frequency = <66666667>;
-				rx-sample-delay-ns = <10>;
+				rx-sample-delay-steps = <5>;
 			};
 		};
 
