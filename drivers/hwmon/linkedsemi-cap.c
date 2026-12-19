@@ -71,6 +71,7 @@ static void cap_intr_mask_atomic(struct ls_cap *cap, u32 channel, bool enable)
 	u32 bank_channel = channel % 8;
 	u32 channel_intr_mask = BIT(bank_channel) | BIT(bank_channel + 8) | BIT(bank_channel + 16);
 	u32 intr_reg_offset = (cap->is_v2 && channel >= 8) ? CAP2_INTR2_MSK : CAP_INTR_MSK;
+	u32 intr_clr_offset = (cap->is_v2 && channel >= 8) ? CAP2_INTR2_CLR : CAP_INTR_CLR;
 	unsigned long flags;
 	u32 value;
 
@@ -78,6 +79,7 @@ static void cap_intr_mask_atomic(struct ls_cap *cap, u32 channel, bool enable)
 
 	value = readl(cap->reg_base + intr_reg_offset);
 	if (enable) {
+		writel(channel_intr_mask, cap->reg_base + intr_clr_offset);
 		value |= channel_intr_mask;
 	} else {
 		value &= ~channel_intr_mask;
@@ -102,26 +104,23 @@ static irqreturn_t ls_cap_isr(int irq, void *data)
 		struct ls_cap_channel *channel_state = &cap->channel_data[channel];
 		u32 intr_status = (cap->is_v2 && channel >= 8) ? intr_status_bank2 : intr_status_bank1;
 		u32 bank_channel = channel % 8;
+		u32 channel_intr_mask = BIT(bank_channel) | BIT(bank_channel + 8) | BIT(bank_channel + 16);
 		u32 intr_clr = (cap->is_v2 && channel >= 8) ? CAP2_INTR2_CLR : CAP_INTR_CLR;
 		u32 count_reg = cap->is_v2 ? CAP2_COUNT(channel) : CAP_COUNT(channel);
 
 		if (intr_status & BIT(bank_channel)) {
-			writel(BIT(bank_channel), cap->reg_base + intr_clr);
-			cap_intr_mask_atomic(cap, channel, false);
 			channel_state->high_cycles = readl(cap->reg_base + count_reg);
 			channel_state->low_cycles = readl(cap->reg_base + count_reg + 4);
 			channel_state->pulse_error = 0;
 		} else if (intr_status & BIT(bank_channel + 8)) {
-			writel(BIT(bank_channel + 8), cap->reg_base + intr_clr);
-			cap_intr_mask_atomic(cap, channel, false);
 			channel_state->pulse_error = 1;
 		} else if (intr_status & BIT(bank_channel + 16)) {
-			writel(BIT(bank_channel + 16), cap->reg_base + intr_clr);
-			cap_intr_mask_atomic(cap, channel, false);
 			channel_state->pulse_error = 2;
 		} else {
 			continue;
 		}
+		cap_intr_mask_atomic(cap, channel, false);
+		writel(channel_intr_mask, cap->reg_base + intr_clr);
 		complete(&channel_state->capture_done);
 	}
 
@@ -148,6 +147,7 @@ static int ls_cap_measure(struct ls_cap *cap, u32 channel, u32 *cycles)
 	channel_state = &cap->channel_data[channel];
 	mutex_lock(&channel_state->access_lock);
 
+	reinit_completion(&channel_state->capture_done);
 	cap_intr_mask_atomic(cap, channel, true);
 
 	timeout = wait_for_completion_timeout(&channel_state->capture_done, msecs_to_jiffies(LS_CAP_TIMEOUT_MS));
