@@ -151,6 +151,8 @@
 	(DW_SPI_INT_TXOI | DW_SPI_INT_RXUI | DW_SPI_INT_RXOI | \
 	 DW_SPI_INT_XRXOI | DW_SPI_INT_TXUI | DW_SPI_INT_AXIE | \
 	 DW_SPI_INT_SPITE)
+#define DW_SPI_HSSI_IDMA_INTR_MASK \
+	(DW_SPI_INT_DONE | DW_SPI_HSSI_ERR_INTR_MASK)
 
 /* Bit fields in DMACR */
 #define DW_SPI_DMACR_RDMAE			BIT(0)
@@ -234,6 +236,9 @@ struct dw_spi {
 	bool			internal_dma;
 	void			*internal_dma_buf;
 	dma_addr_t		internal_dma_phys;
+	struct completion	idma_done;
+	u32			idma_status;
+	bool			idma_waiting;
 
 	/* DMA info */
 	struct dma_chan		*txchan;
