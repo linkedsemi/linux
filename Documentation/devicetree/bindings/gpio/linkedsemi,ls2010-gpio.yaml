@@ -1,0 +1,75 @@
+# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
+%YAML 1.2
+---
+$id: http://devicetree.org/schemas/gpio/linkedsemi,ls2010-gpio.yaml#
+$schema: http://devicetree.org/meta-schemas/core.yaml#
+
+title: Linkedsemi LS2010 GPIO controller
+
+description: |
+  The LS2010 GPIO controller provides up to 254 GPIO lines and an interrupt
+  controller. Edge interrupts are delivered through the INTR1 block.
+
+  The controller shares the 0xa0003000 register window with the pin
+  controller.  Both consumers map the window through the shared system
+  controller helper with reference counting.  The GPIO driver owns the
+  GPIO data, direction, interrupt and input-enable registers for its
+  pins, the pin controller owns pinmux and pad configuration, and all
+  register updates are serialized with the shared system controller
+  lock.
+
+maintainers:
+  - Linkedsemi Software <support@linkedsemi.com>
+
+properties:
+  compatible:
+    const: linkedsemi,ls2010-gpio
+
+  reg:
+    maxItems: 1
+
+  gpio-controller: true
+
+  '#gpio-cells':
+    const: 2
+
+  interrupt-controller: true
+
+  '#interrupt-cells':
+    const: 2
+
+  interrupts:
+    maxItems: 1
+
+  interrupt-names:
+    maxItems: 1
+    items:
+      - const: intr1
+
+  ngpios:
+    minimum: 1
+    maximum: 254
+    default: 254
+
+required:
+  - compatible
+  - reg
+  - gpio-controller
+  - '#gpio-cells'
+
+additionalProperties: false
+
+examples:
+  - |
+    gpio0: gpio@a0003000 {
+        compatible = "linkedsemi,ls2010-gpio";
+        reg = <0x0 0xa0003000 0x0 0x1000>;
+        gpio-controller;
+        #gpio-cells = <2>;
+        interrupt-controller;
+        #interrupt-cells = <2>;
+        interrupts = <139 4>;
+        interrupt-names = "intr1";
+        ngpios = <254>;
+    };
+...

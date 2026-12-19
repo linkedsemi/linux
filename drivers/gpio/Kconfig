@@ -188,6 +188,18 @@ config GPIO_ASPEED_SGPIO
 	help
 	  Say Y here to support Aspeed AST2500 SGPIO functionality.
 
+config GPIO_LINKEDSEMI
+	tristate "LinkedSemi LS2010 GPIO support"
+	depends on OF_GPIO
+	depends on ARCH_LINKEDSEMI || COMPILE_TEST
+	select GPIOLIB_IRQCHIP
+	select LINKEDSEMI_SYSC
+	help
+	  Say yes here to support GPIO and interrupt handling on the
+	  LinkedSemi LS2010 SoC.  The driver covers the main GPIO bank, the
+	  AIO-backed pins and the INTR1 edge interrupt controller, and uses
+	  the shared system controller helper for pin configuration.
+
 config GPIO_LINKEDSEMI_SGPIO
 	tristate "Linkedsemi SGPIO support"
 	depends on (ARCH_LINKEDSEMI || COMPILE_TEST) && OF_GPIO
