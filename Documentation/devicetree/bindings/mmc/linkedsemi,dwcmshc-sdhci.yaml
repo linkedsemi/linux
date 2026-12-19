@@ -1,0 +1,136 @@
+# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
+%YAML 1.2
+---
+$id: http://devicetree.org/schemas/mmc/linkedsemi,dwcmshc-sdhci.yaml#
+$schema: http://devicetree.org/meta-schemas/core.yaml#
+
+title: Linkedsemi LS2010 DWC MSHC SDHCI controller
+
+description: |
+  The LS2010 eMMC host is a Synopsys DWC MSHC SDHCI controller with
+  Linkedsemi clock, reset, pin control and PIPE delay-line glue. The host
+  supports eMMC high-speed SDR and DDR52 modes with 1.8 V I/O supplied
+  through vqmmc-supply and the mmc-ddr-1_8v property. max-frequency is a
+  desired rate: the clock provider's actual divider determines
+  actual_clock and no frequency clamping is applied; an actual rate above
+  52 MHz is rejected with -EOPNOTSUPP.
+
+maintainers:
+  - Linkedsemi Software <support@linkedsemi.com>
+
+allOf:
+  - $ref: mmc-controller.yaml#
+  - $ref: sdhci-common.yaml#
+
+properties:
+  compatible:
+    const: linkedsemi,dwcmshc-sdhci
+
+  reg:
+    maxItems: 1
+
+  interrupts:
+    maxItems: 1
+
+  clocks:
+    minItems: 13
+    maxItems: 13
+
+  clock-names:
+    minItems: 13
+    maxItems: 13
+    items:
+      - const: axi
+      - const: ahb
+      - const: core
+      - const: tm
+      - const: tx
+      - const: rx
+      - const: xtal25
+      - const: cpll200
+      - const: pad
+      - const: tx_mux
+      - const: rx_mux
+      - const: core_mux
+      - const: tm_mux
+
+  resets:
+    minItems: 6
+    maxItems: 6
+
+  reset-names:
+    minItems: 6
+    maxItems: 6
+    items:
+      - const: axi
+      - const: ahb
+      - const: core
+      - const: tx
+      - const: tm
+      - const: rx
+
+  linkedsemi,pipe-sys:
+    $ref: /schemas/types.yaml#/definitions/phandle
+    description:
+      PIPE syscon containing the eMMC delay line registers. Owned
+      exclusively by the eMMC controller; periph_sys has different
+      registers at the same offsets in another domain.
+
+
+  mmc-ddr52-delay:
+    $ref: /schemas/types.yaml#/definitions/uint32-array
+    description:
+      DDR52 PHY delay-line tap indices as a pair of 32-bit values
+      <tx_delay rx_delay>. TX and RX taps are 7-bit indices in the
+      range 0 to 127.
+    minItems: 2
+    maxItems: 2
+    items:
+      - minimum: 0
+        maximum: 127
+      - minimum: 0
+        maximum: 127
+required:
+  - compatible
+  - reg
+  - interrupts
+  - clocks
+  - clock-names
+  - resets
+  - reset-names
+  - linkedsemi,pipe-sys
+  - mmc-ddr52-delay
+
+unevaluatedProperties: false
+
+examples:
+  - |
+    #include <dt-bindings/reset/linkedsemi,ls2010-reset.h>
+    mmc@92000000 {
+        compatible = "linkedsemi,dwcmshc-sdhci";
+        reg = <0x0 0x92000000 0x0 0x4000>;
+        interrupts = <60 4>;
+        clocks = <&clk_pipe 0>, <&clk_pipe 1>, <&clk_pipe 2>,
+                 <&clk_pipe 3>, <&clk_pipe 4>, <&clk_pipe 5>,
+                 <&clk_xtal_25m>, <&clk_cpu0 8>, <&clk_pipe 6>,
+                 <&clk_pipe 7>, <&clk_pipe 8>, <&clk_pipe 9>,
+                 <&clk_pipe 10>;
+        clock-names = "axi", "ahb", "core", "tm", "tx", "rx",
+                      "xtal25", "cpll200", "pad", "tx_mux",
+                      "rx_mux", "core_mux", "tm_mux";
+        resets = <&rst_pipe LS2010_PIPE_RESET_AXI_TOP>,
+                 <&rst_pipe LS2010_PIPE_RESET_AHB_TOP>,
+                 <&rst_pipe LS2010_PIPE_RESET_EMMC_CORE>,
+                 <&rst_pipe LS2010_PIPE_RESET_EMMC_TX>,
+                 <&rst_pipe LS2010_PIPE_RESET_EMMC_TM>,
+                 <&rst_pipe LS2010_PIPE_RESET_EMMC_RX>;
+        reset-names = "axi", "ahb", "core", "tx", "tm", "rx";
+        bus-width = <8>;
+        non-removable;
+        cap-mmc-highspeed;
+        mmc-ddr-1_8v;
+        mmc-ddr52-delay = <54 16>;
+        max-frequency = <52000000>;
+        linkedsemi,pipe-sys = <&pipe_syscon>;
+    };
+...
