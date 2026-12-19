@@ -15,7 +15,7 @@
 	soc {
 		pinctrl: pinctrl@a0003000 {
 			compatible = "linkedsemi,ls2010-pinctrl";
-			reg = <0x0 0xa0003000 0x0 0xc00>;
+			reg = <0x0 0xa0003000 0x0 0x1000>;
 			#pinctrl-cells = <0>;
 
 			/*
@@ -61,22 +61,6 @@
 			fwspi_pins: fwspi-default-state {
 				function = "FWSPI";
 				groups = "FWSPI";
-			};
-
-			/* ============================================================
-			 * JTAG master (3.3V) — DRV-EXISTS
-			 * GPIOQ0-4 (JTAGMS bank), PB4SCUD12RNC_X pad, DVDD18_BMC.
-			 * Two functions: gpio (func1) and mjtag (func2).
-			 * func3-5 have no jtagms registers.
-			 * ============================================================ */
-			jtagms_gpio_default: jtagms-gpio-default-state {
-				function = "gpio";
-				groups = "jtagms_gpio";
-			};
-
-			mjtag_default: mjtag-default-state {
-				function = "mjtag";
-				groups = "jtagms_mjtag";
 			};
 
 			/* ============================================================
@@ -423,6 +407,14 @@
 					 "emmc_dat4", "emmc_dat5",
 					 "emmc_dat6", "emmc_dat7",
 					 "emmc_cdn";
+				drive-strength = <7>;
+				slew-rate = <1>;
+				input-schmitt-disable;
+			};
+
+			emmc_rst_default: emmc-rst-default-state {
+				function = "emmc";
+				groups = "emmc_rst_n";
 			};
 
 			/* ============================================================
@@ -746,6 +738,11 @@
 			mdio2_default: mdio2-default-state {
 				function = "mdio2";
 				groups = "mdc2", "mdio2";
+			};
+
+			sgmii0_default: sgmii0-default-state {
+				function = "sgmii0";
+				groups = "sgmii0_phy_rst";
 			};
 
 			/*
