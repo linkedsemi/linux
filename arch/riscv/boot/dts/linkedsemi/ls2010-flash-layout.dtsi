@@ -13,12 +13,12 @@
  * here — it must appear only in the top-level .dts.
  */
 
-&spi2 {
+&spi1 {
 	spidev@0 {
 		compatible = "rohm,dh2228fv";
 		reg = <0>;
 		/*
-		 * SPI2 (0x63000000) is exposed to userspace as raw spidev,
+		 * SPI1 (0x63000000) is exposed to userspace as raw spidev,
 		 * matching the U-Boot external-flash bus (spi2@63000000).
 		 * 400 MHz SSI input clock / BAUDR 4 = 100 MHz;
 		 * rx-sample-delay-steps = <5> writes RX_SAMPLE_DLY = 5
