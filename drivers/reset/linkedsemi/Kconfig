@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: GPL-2.0-only
+config RESET_LS2010
+	tristate "Linkedsemi LS2010 reset controller"
+	depends on RESET_CONTROLLER
+	depends on OF && COMMON_CLK
+	depends on ARCH_LINKEDSEMI || COMPILE_TEST
+	select MFD_SYSCON
+	select LINKEDSEMI_SYSC
+	help
+	  Reset controller driver for the Linkedsemi LS2010 SoC.  It
+	  provides the CPU0, CPU1, DDR, peripheral and PIPE reset domains,
+	  including direct reset lines, paired peripheral resets and the
+	  PIPE top reset lines, serialized with the shared system controller
+	  lock.
