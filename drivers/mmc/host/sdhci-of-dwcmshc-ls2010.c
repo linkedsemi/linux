@@ -46,6 +46,18 @@
 #define DWCMSHC_LS_PIPE_TX_CFG_MASK	GENMASK(26, 24)
 #define DWCMSHC_LS_PIPE_TAP_MASK	GENMASK(18, 0)
 #define DWCMSHC_LS_PIPE_CTRL_MASK	GENMASK(9, 8)
+#define DWCMSHC_LS_PIPE_DLL_LOCK		BIT(0)
+#define DWCMSHC_LS_PIPE_DLL_IN_SEL		BIT(14)
+#define DWCMSHC_LS_PIPE_DLL_HALF_CLK_MODE	BIT(13)
+#define DWCMSHC_LS_PIPE_DLL_PHASE_DETECT_MASK	GENMASK(10, 8)
+#define DWCMSHC_LS_PIPE_TX_DLL_SEL		BIT(24)
+#define DWCMSHC_LS_PIPE_DLL_EN_MASK		DWCMSHC_LS_PIPE_TX_DLL_SEL
+#define DWCMSHC_LS_PIPE_TX_CFG_WRITE_MASK	(DWCMSHC_LS_PIPE_TX_CFG_MASK | \
+						 DWCMSHC_LS_PIPE_DLL_IN_SEL | \
+						 DWCMSHC_LS_PIPE_DLL_HALF_CLK_MODE | \
+						 DWCMSHC_LS_PIPE_DLL_PHASE_DETECT_MASK)
+#define DWCMSHC_LS_PIPE_DLL_LOCK_POLL_US	100
+#define DWCMSHC_LS_PIPE_DLL_LOCK_TIMEOUT_US	10000
 #define DWCMSHC_LS_TAP_MAX		127u
 #define DWCMSHC_LS_TAP_ENABLE		BIT(10)
 #define DWCMSHC_LS_TAP_RX_MASK		GENMASK(17, 11)
@@ -70,6 +82,8 @@
 #define DWCMSHC_LS_VQMMC_UV		1800000
 #define DWCMSHC_LS_INT_STABLE_POLL_US	10
 #define DWCMSHC_LS_INT_STABLE_TIMEOUT_US	20000
+#define DWCMSHC_LS_TAP_SETTLE_US	1100
+#define DWCMSHC_LS_TAP_SETTLE_RANGE_US	100
 
 #define FLAG_IO_FIXED_1V8		BIT(0)
 
@@ -274,75 +288,160 @@ static void dwcmshc_ls_sdhci_reset(struct sdhci_host *host, u8 mask)
 	}
 }
 
-static int dwcmshc_ls_pipe_tap_set(struct linkedsemi_priv *priv, u32 tap)
+static int dwcmshc_ls_pipe_tap_preload_locked(struct linkedsemi_priv *priv,
+					      u32 tap)
 {
-	struct regmap *pipe = priv->pipe;
-	u32 val;
+	return regmap_update_bits(priv->pipe, DWCMSHC_LS_PIPE_TAP,
+				  DWCMSHC_LS_PIPE_TAP_MASK,
+				  tap | DWCMSHC_LS_TAP_PRELOAD);
+}
+
+static int dwcmshc_ls_pipe_tap_commit_locked(struct linkedsemi_priv *priv,
+					     u32 tap)
+{
 	int ret;
 
-	ret = regmap_update_bits(pipe, DWCMSHC_LS_PIPE_TAP,
-				 DWCMSHC_LS_PIPE_TAP_MASK,
-				 tap | DWCMSHC_LS_TAP_PRELOAD);
+	ret = regmap_update_bits(priv->pipe, DWCMSHC_LS_PIPE_TAP,
+				 DWCMSHC_LS_PIPE_TAP_MASK, tap);
 	if (!ret) {
-		ret = regmap_update_bits(pipe, DWCMSHC_LS_PIPE_TAP,
-					 DWCMSHC_LS_PIPE_TAP_MASK, tap);
-	}
-	if (!ret) {
-		ret = regmap_update_bits(pipe, DWCMSHC_LS_PIPE_CTRL,
+		ret = regmap_update_bits(priv->pipe, DWCMSHC_LS_PIPE_CTRL,
 					 DWCMSHC_LS_PIPE_CTRL_MASK, 0);
 	}
-	if (!ret) {
-		ret = regmap_read(pipe, DWCMSHC_LS_PIPE_TAP, &val);
+	return ret;
+}
+
+static u32 dwcmshc_ls_phy_tap(struct linkedsemi_priv *priv,
+			      const struct dwcmshc_ls_gear *gear,
+			      unsigned int timing)
+{
+	if (timing == MMC_TIMING_MMC_DDR52) {
+		u32 tap = DWCMSHC_LS_TAP_VALUE(priv->ddr52_rx,
+					       priv->ddr52_tx);
+
+		return tap;
 	}
+	return gear->tap;
+}
+
+static int dwcmshc_ls_phy_preload(struct device *dev,
+				  struct linkedsemi_priv *priv,
+				  const struct dwcmshc_ls_gear *gear,
+				  unsigned int timing)
+{
+	struct regmap *pipe = priv->pipe;
+	unsigned long flags;
+	u32 tap = dwcmshc_ls_phy_tap(priv, gear, timing);
+	int ret;
+
+	spin_lock_irqsave(priv->lock, flags);
+	ret = regmap_update_bits(pipe, DWCMSHC_LS_PIPE_TX_CFG,
+				 DWCMSHC_LS_PIPE_TX_CFG_WRITE_MASK,
+				 gear->tx_cfg);
+	if (!ret) {
+		ret = dwcmshc_ls_pipe_tap_preload_locked(priv, tap);
+	}
+	spin_unlock_irqrestore(priv->lock, flags);
 	if (ret) {
+		dev_err(dev, "delay line preload failed: %d\n", ret);
+	}
+	return ret;
+}
+
+static int dwcmshc_ls_phy_commit(struct device *dev,
+				 struct linkedsemi_priv *priv,
+				 const struct dwcmshc_ls_gear *gear,
+				 unsigned int timing)
+{
+	struct regmap *pipe = priv->pipe;
+	unsigned long flags;
+	u32 tap = dwcmshc_ls_phy_tap(priv, gear, timing);
+	u32 val = 0;
+	u32 tap_val = 0;
+	u32 tx_cfg_val = 0;
+	u32 dll_status = 0;
+	bool dll_enabled = false;
+	bool tap_mismatch = false;
+	bool tx_cfg_mismatch = false;
+	int ret;
+
+	spin_lock_irqsave(priv->lock, flags);
+	ret = dwcmshc_ls_pipe_tap_commit_locked(priv, tap);
+	spin_unlock_irqrestore(priv->lock, flags);
+	if (ret) {
+		dev_err(dev, "delay line apply failed: %d\n", ret);
 		return ret;
 	}
-	if ((val & DWCMSHC_LS_PIPE_TAP_MASK) != tap) {
-		return -EIO;
+	usleep_range(DWCMSHC_LS_TAP_SETTLE_US,
+		     DWCMSHC_LS_TAP_SETTLE_US +
+		     DWCMSHC_LS_TAP_SETTLE_RANGE_US);
+	spin_lock_irqsave(priv->lock, flags);
+	ret = regmap_read(pipe, DWCMSHC_LS_PIPE_TAP, &val);
+	if (!ret && (val & DWCMSHC_LS_PIPE_TAP_MASK) != tap) {
+		tap_mismatch = true;
+		tap_val = val & DWCMSHC_LS_PIPE_TAP_MASK;
+		ret = -EIO;
+	}
+	if (!ret) {
+		ret = regmap_read(pipe, DWCMSHC_LS_PIPE_TX_CFG, &val);
+		if (!ret) {
+			tx_cfg_val = val & DWCMSHC_LS_PIPE_TX_CFG_MASK;
+			dll_enabled = (val & DWCMSHC_LS_PIPE_DLL_EN_MASK) != 0;
+		}
+	}
+	if (!ret && tx_cfg_val != gear->tx_cfg) {
+		tx_cfg_mismatch = true;
+		ret = -EIO;
+	}
+	spin_unlock_irqrestore(priv->lock, flags);
+	if (tap_mismatch) {
+		dev_err(dev, "delay line tap mismatch: 0x%x (expected 0x%x)\n",
+			tap_val, tap);
+	}
+	if (tx_cfg_mismatch) {
+		dev_err(dev, "delay line tx cfg mismatch: 0x%x (expected 0x%x)\n",
+			tx_cfg_val, gear->tx_cfg);
+	}
+	if (!ret && dll_enabled) {
+		ret = regmap_read_poll_timeout(pipe, DWCMSHC_LS_PIPE_CTRL,
+					       dll_status,
+					       dll_status & DWCMSHC_LS_PIPE_DLL_LOCK,
+					       DWCMSHC_LS_PIPE_DLL_LOCK_POLL_US,
+					       DWCMSHC_LS_PIPE_DLL_LOCK_TIMEOUT_US);
+		if (ret) {
+			dev_err(dev,
+				"delay line DLL lock timeout: ctrl 0x%x\n",
+				dll_status);
+		}
+	}
+	if (ret) {
+		dev_err(dev, "delay line apply failed: %d\n", ret);
+		return ret;
 	}
 	return 0;
 }
 
-static int dwcmshc_ls_phy_load(struct device *dev,
-				struct linkedsemi_priv *priv,
-				const struct dwcmshc_ls_gear *gear,
-				unsigned int timing)
+static void dwcmshc_ls_pipe_restore(struct device *dev,
+				    struct linkedsemi_priv *priv,
+				    u32 tx_cfg, u32 tap, u32 ctrl)
 {
-	struct regmap *pipe = priv->pipe;
 	unsigned long flags;
-	u32 tap = gear->tap;
-	u32 val;
 	int ret;
 
-	if (timing == MMC_TIMING_MMC_DDR52) {
-		tap = DWCMSHC_LS_TAP_VALUE(priv->ddr52_rx, priv->ddr52_tx);
-	}
-
 	spin_lock_irqsave(priv->lock, flags);
-	ret = regmap_update_bits(pipe, DWCMSHC_LS_PIPE_TX_CFG,
-				 DWCMSHC_LS_PIPE_TX_CFG_MASK, gear->tx_cfg);
-	if (ret) {
-		dev_err(dev, "delay line tx cfg write failed: %d\n", ret);
-		goto out;
+	ret = regmap_update_bits(priv->pipe, DWCMSHC_LS_PIPE_TX_CFG,
+				 DWCMSHC_LS_PIPE_TX_CFG_WRITE_MASK, tx_cfg);
+	if (!ret) {
+		ret = regmap_update_bits(priv->pipe, DWCMSHC_LS_PIPE_TAP,
+					 DWCMSHC_LS_PIPE_TAP_MASK, tap);
 	}
-	ret = dwcmshc_ls_pipe_tap_set(priv, tap);
-	if (ret) {
-		dev_err(dev, "delay line tap apply failed: %d\n", ret);
-		goto out;
+	if (!ret) {
+		ret = regmap_update_bits(priv->pipe, DWCMSHC_LS_PIPE_CTRL,
+					 DWCMSHC_LS_PIPE_CTRL_MASK, ctrl);
 	}
-	ret = regmap_read(pipe, DWCMSHC_LS_PIPE_TX_CFG, &val);
-	if (ret) {
-		dev_err(dev, "delay line tx cfg read failed: %d\n", ret);
-		goto out;
-	}
-	if ((val & DWCMSHC_LS_PIPE_TX_CFG_MASK) != gear->tx_cfg) {
-		dev_err(dev, "delay line tx cfg mismatch: 0x%x\n", val);
-		ret = -EIO;
-	}
-
-out:
 	spin_unlock_irqrestore(priv->lock, flags);
-	return ret;
+	if (ret) {
+		dev_err(dev, "failed to restore delay line registers: %d\n", ret);
+	}
 }
 
 static void dwcmshc_ls_restore_clock(struct sdhci_host *host,
@@ -391,9 +490,14 @@ static void dwcmshc_ls_set_clock(struct sdhci_host *host, unsigned int clock)
 	unsigned long rx_hz = 0;
 	unsigned int base = 0;
 	unsigned int old_max_clk = host->max_clk;
+	unsigned long flags;
 	u32 old_actual_clock = host->mmc->actual_clock;
 	u16 old_clk_ctrl = sdhci_readw(host, SDHCI_CLOCK_CONTROL);
 	bool clks_on = false;
+	bool pipe_saved = false;
+	u32 old_pipe_tx_cfg = 0;
+	u32 old_pipe_tap = 0;
+	u32 old_pipe_ctrl = 0;
 	u16 clk_ctrl;
 	int err = 0;
 
@@ -473,6 +577,33 @@ static void dwcmshc_ls_set_clock(struct sdhci_host *host, unsigned int clock)
 	sdhci_writew(host, 0, SDHCI_CLOCK_CONTROL);
 	sdhci_writew(host, SDHCI_CLOCK_INT_EN | SDHCI_CLOCK_PLL_EN,
 		     SDHCI_CLOCK_CONTROL);
+	if (priv->pipe) {
+		spin_lock_irqsave(priv->lock, flags);
+		err = regmap_read(priv->pipe, DWCMSHC_LS_PIPE_TX_CFG,
+				  &old_pipe_tx_cfg);
+		if (!err) {
+			err = regmap_read(priv->pipe, DWCMSHC_LS_PIPE_TAP,
+					  &old_pipe_tap);
+		}
+		if (!err) {
+			err = regmap_read(priv->pipe, DWCMSHC_LS_PIPE_CTRL,
+					  &old_pipe_ctrl);
+		}
+		spin_unlock_irqrestore(priv->lock, flags);
+		if (err) {
+			dev_err(mmc_dev(host->mmc),
+				"failed to read delay line registers: %d\n", err);
+			goto fail;
+		}
+		pipe_saved = true;
+		err = dwcmshc_ls_phy_preload(mmc_dev(host->mmc), priv, gear,
+					     host->timing);
+		if (err) {
+			dev_err(mmc_dev(host->mmc),
+				"failed to preload delay line: %d\n", err);
+			goto fail;
+		}
+	}
 	err = clk_prepare_enable(tx_clk);
 	if (err) {
 		dev_err(mmc_dev(host->mmc),
@@ -492,8 +623,8 @@ static void dwcmshc_ls_set_clock(struct sdhci_host *host, unsigned int clock)
 	host->mmc->actual_clock = base;
 
 	if (priv->pipe) {
-		err = dwcmshc_ls_phy_load(mmc_dev(host->mmc), priv, gear,
-					  host->timing);
+		err = dwcmshc_ls_phy_commit(mmc_dev(host->mmc), priv, gear,
+					    host->timing);
 		if (err) {
 			goto fail;
 		}
@@ -519,6 +650,11 @@ fail:
 		clk_disable_unprepare(tx_clk);
 		clk_disable_unprepare(rx_clk);
 		clks_on = false;
+	}
+	if (priv->pipe && pipe_saved) {
+		dwcmshc_ls_pipe_restore(mmc_dev(host->mmc), priv,
+					old_pipe_tx_cfg, old_pipe_tap,
+					old_pipe_ctrl);
 	}
 	dwcmshc_ls_restore_clock(host, priv, old_rx_parent, old_tx_rate,
 				 old_rx_rate);
@@ -1015,6 +1151,130 @@ static int dwcmshc_ls_suspend(struct device *dev)
 	return 0;
 }
 
+enum {
+	DWCMSHC_LS_PIPE_SAVE_TX_CFG,
+	DWCMSHC_LS_PIPE_SAVE_TAP,
+	DWCMSHC_LS_PIPE_SAVE_CTRL,
+	DWCMSHC_LS_PIPE_SAVE_NUM,
+};
+
+static int dwcmshc_ls_pipe_save(struct linkedsemi_priv *priv, u32 *vals)
+{
+	static const u32 regs[DWCMSHC_LS_PIPE_SAVE_NUM] = {
+		[DWCMSHC_LS_PIPE_SAVE_TX_CFG] = DWCMSHC_LS_PIPE_TX_CFG,
+		[DWCMSHC_LS_PIPE_SAVE_TAP] = DWCMSHC_LS_PIPE_TAP,
+		[DWCMSHC_LS_PIPE_SAVE_CTRL] = DWCMSHC_LS_PIPE_CTRL,
+	};
+	unsigned long flags;
+	unsigned int i;
+	int ret = 0;
+
+	spin_lock_irqsave(priv->lock, flags);
+	for (i = 0; i < ARRAY_SIZE(regs); i++) {
+		ret = regmap_read(priv->pipe, regs[i], &vals[i]);
+		if (ret) {
+			vals[i] = 0;
+			break;
+		}
+	}
+	spin_unlock_irqrestore(priv->lock, flags);
+	return ret;
+}
+
+static void dwcmshc_ls_resume_phy_fail(struct device *dev,
+				       struct linkedsemi_priv *priv,
+				       const u32 *old_vals, bool pipe_saved,
+				       bool tx_on, bool rx_on)
+{
+	struct clk *tx_clk = priv->clks[4].clk;
+	struct clk *rx_clk = priv->clks[5].clk;
+	int clk_ret;
+
+	if (tx_on) {
+		clk_disable_unprepare(tx_clk);
+		tx_on = false;
+	}
+	if (rx_on) {
+		clk_disable_unprepare(rx_clk);
+		rx_on = false;
+	}
+	if (pipe_saved) {
+		dwcmshc_ls_pipe_restore(dev, priv,
+					old_vals[DWCMSHC_LS_PIPE_SAVE_TX_CFG],
+					old_vals[DWCMSHC_LS_PIPE_SAVE_TAP],
+					old_vals[DWCMSHC_LS_PIPE_SAVE_CTRL]);
+	}
+	if (!tx_on) {
+		clk_ret = clk_prepare_enable(tx_clk);
+		tx_on = !clk_ret;
+		if (clk_ret) {
+			dev_err(dev, "failed to re-enable tx clk: %d\n", clk_ret);
+		}
+	}
+	if (!rx_on) {
+		clk_ret = clk_prepare_enable(rx_clk);
+		rx_on = !clk_ret;
+		if (clk_ret) {
+			dev_err(dev, "failed to re-enable rx clk: %d\n", clk_ret);
+		}
+	}
+}
+
+static void dwcmshc_ls_resume_phy(struct device *dev,
+				 struct linkedsemi_priv *priv,
+				 const struct dwcmshc_ls_gear *gear,
+				 unsigned int timing)
+{
+	struct clk *tx_clk = priv->clks[4].clk;
+	struct clk *rx_clk = priv->clks[5].clk;
+	u32 old_vals[DWCMSHC_LS_PIPE_SAVE_NUM] = { 0, 0, 0 };
+	bool tx_on = false;
+	bool rx_on = false;
+	bool pipe_saved;
+	int ret;
+
+	ret = dwcmshc_ls_pipe_save(priv, old_vals);
+	if (ret) {
+		dev_warn(dev, "failed to save delay line: %d\n", ret);
+		pipe_saved = false;
+	} else {
+		pipe_saved = true;
+	}
+
+	clk_disable_unprepare(tx_clk);
+	clk_disable_unprepare(rx_clk);
+	ret = dwcmshc_ls_phy_preload(dev, priv, gear, timing);
+	if (!ret) {
+		ret = clk_prepare_enable(tx_clk);
+		tx_on = !ret;
+		if (ret) {
+			dev_err(dev, "failed to re-enable tx clk: %d\n", ret);
+			tx_on = false;
+		}
+	}
+	if (!ret) {
+		ret = clk_prepare_enable(rx_clk);
+		rx_on = !ret;
+		if (ret) {
+			dev_err(dev, "failed to re-enable rx clk: %d\n", ret);
+			clk_disable_unprepare(tx_clk);
+			tx_on = false;
+		}
+	}
+	if (ret) {
+		dev_warn(dev, "failed to restore delay line: %d\n", ret);
+		dwcmshc_ls_resume_phy_fail(dev, priv, old_vals, pipe_saved,
+					   tx_on, rx_on);
+		return;
+	}
+	ret = dwcmshc_ls_phy_commit(dev, priv, gear, timing);
+	if (ret) {
+		dev_warn(dev, "failed to restore delay line: %d\n", ret);
+		dwcmshc_ls_resume_phy_fail(dev, priv, old_vals, pipe_saved,
+					   tx_on, rx_on);
+	}
+}
+
 static int dwcmshc_ls_resume(struct device *dev)
 {
 	struct sdhci_host *host = dev_get_drvdata(dev);
@@ -1069,19 +1329,13 @@ static int dwcmshc_ls_resume(struct device *dev)
 			}
 		}
 		if (priv->pipe) {
-			const struct dwcmshc_ls_gear *gear;
 			unsigned long tx_rate = clk_get_rate(priv->clks[4].clk);
+			const struct dwcmshc_ls_gear *gear;
 
 			gear = dwcmshc_ls_gear(tx_rate);
 			if (gear) {
-				ret = dwcmshc_ls_phy_load(mmc_dev(host->mmc), priv,
-							  gear,
-							  host->timing);
-				if (ret) {
-					dev_warn(mmc_dev(host->mmc),
-						 "failed to restore delay line: %d\n",
-						 ret);
-				}
+				dwcmshc_ls_resume_phy(mmc_dev(host->mmc), priv, gear,
+						      host->timing);
 			}
 		}
 	}
