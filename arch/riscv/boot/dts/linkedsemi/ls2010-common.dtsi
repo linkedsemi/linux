@@ -21,6 +21,10 @@
 	aliases {
 		rtc0 = &rtc0;
 		i2c5 = &i2c5;
+		spi0 = &fwqspi;
+		spi1 = &spi1;
+		spi2 = &spi2;
+		spi3 = &spi3;
 	};
 
 	memory@c0000000 {
@@ -920,7 +924,7 @@
 			status = "disabled";
 		};
 
-		spi0: spi@62000000 {
+		spi1: spi@62000000 {
 			compatible = "linkedsemi,dwc-ssi-1.01a";
 			reg = <0x0 0x62000000 0x0 0x10000>;
 			interrupts = <5 4>;
@@ -942,7 +946,7 @@
 			};
 		};
 
-		spi1: spi@63000000 {
+		spi2: spi@63000000 {
 			compatible = "linkedsemi,dwc-ssi-1.01a";
 			reg = <0x0 0x63000000 0x0 0x10000>;
 			interrupts = <4 4>;
@@ -956,7 +960,7 @@
 			status = "disabled";
 		};
 
-		spi2: spi@64000000 {
+		spi3: spi@64000000 {
 			compatible = "linkedsemi,dwc-ssi-1.01a";
 			reg = <0x0 0x64000000 0x0 0x10000>;
 			interrupts = <3 4>;

@@ -41,7 +41,7 @@
 // &vuart0 { status = "okay"; };
 // &pcc0 { status = "okay"; };
 // &espi_mmbi0 { status = "okay"; };
-&spi0 {
+&spi1 {
 	status = "okay";
 	/* No pinctrl provider in this tree: U-Boot board_init() already
 	 * muxes the pins via SYSC_AWO_CFG registers, so drop pinctrl refs
@@ -49,12 +49,12 @@
 	/delete-property/ pinctrl-names;
 	/delete-property/ pinctrl-0;
 };
-&spi1 {
+&spi2 {
 	status = "okay";
 	/delete-property/ pinctrl-names;
 	/delete-property/ pinctrl-0;
 };
-&spi2 {
+&spi3 {
 	status = "okay";
 	/delete-property/ pinctrl-names;
 	/delete-property/ pinctrl-0;

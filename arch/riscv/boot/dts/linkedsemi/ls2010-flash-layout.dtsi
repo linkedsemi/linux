@@ -13,12 +13,12 @@
  * here — it must appear only in the top-level .dts.
  */
 
-&spi1 {
+&spi2 {
 	spidev@0 {
 		compatible = "rohm,dh2228fv";
 		reg = <0>;
 		/*
-		 * SPI1 (0x63000000) is exposed to userspace as raw spidev,
+		 * SPI2 (0x63000000) is exposed to userspace as raw spidev,
 		 * matching the U-Boot external-flash bus (spi2@63000000).
 		 * 400 MHz SSI input clock / BAUDR 4 = 100 MHz;
 		 * rx-sample-delay-steps = <5> writes RX_SAMPLE_DLY = 5
@@ -40,19 +40,19 @@
 		 * rx-sample-delay-steps = <5> writes RX_SAMPLE_DLY = 5 directly
 		 * (5 × 2.5 ns = 12.5 ns); both step 4 and 5 tested OK at 100 MHz.
 		 * Reads use the
-		 * HSSI internal AXI DMA path (1-1-2 selected); writes use the
+		 * HSSI internal AXI DMA path (1-1-4 selected); writes use the
 		 * normal 1-1-1 PIO path.
 		 */
 		spi-max-frequency = <100000000>;
 		rx-sample-delay-steps = <5>;
 		/*
 		 * tx=1 permits only 1-1-1 page program (0x12) and rejects
-		 * 1-1-4 PP (0x34); rx=2 selects the 1-1-2 read (0x3b) while
-		 * 1-1-4/1-4-4/1-2-2 are rejected by the RX/TX caps, so Linux
-		 * selects write 1-1-1 and read 1-1-2.
+		 * 1-1-4 PP (0x34); rx=4 selects the 1-1-4 read (0x6b/0x6c)
+		 * while 1-4-4/1-2-2 reads are rejected, so Linux selects
+		 * write 1-1-1 and read 1-1-4.
 		 */
 		spi-tx-bus-width = <1>;
-		spi-rx-bus-width = <2>;
+		spi-rx-bus-width = <4>;
 
 		partitions {
 			compatible = "fixed-partitions";
