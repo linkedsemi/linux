@@ -9,10 +9,12 @@
 #include <linux/bitops.h>
 #include <linux/dma-mapping.h>
 #include <linux/interrupt.h>
+#include <linux/iopoll.h>
 #include <linux/module.h>
 #include <linux/preempt.h>
 #include <linux/highmem.h>
 #include <linux/delay.h>
+#include <linux/sizes.h>
 #include <linux/slab.h>
 #include <linux/spi/spi.h>
 #include <linux/spi/spi-mem.h>
@@ -228,7 +230,7 @@ static irqreturn_t dw_spi_transfer_handler(struct dw_spi *dws)
 	 */
 	dw_reader(dws);
 	if (!dws->rx_len) {
-		dw_spi_mask_intr(dws, 0xff);
+		dw_spi_mask_intr(dws, 0xffffffff);
 		spi_finalize_current_transfer(dws->host);
 	} else if (dws->rx_len <= dw_readl(dws, DW_SPI_RXFTLR)) {
 		dw_writel(dws, DW_SPI_RXFTLR, dws->rx_len - 1);
@@ -248,17 +250,42 @@ static irqreturn_t dw_spi_transfer_handler(struct dw_spi *dws)
 	return IRQ_HANDLED;
 }
 
+static void dw_spi_hssi_idma_clear_status(struct dw_spi *dws);
+
 static irqreturn_t dw_spi_irq(int irq, void *dev_id)
 {
 	struct spi_controller *host = dev_id;
 	struct dw_spi *dws = spi_controller_get_devdata(host);
-	u16 irq_status = dw_readl(dws, DW_SPI_ISR) & DW_SPI_INT_MASK;
+	u32 irq_status;
 
-	if (!irq_status)
+	/*
+	 * The HSSI internal AXI DMA path waits for the Done or error interrupt
+	 * without an active SPI message, so handle it before the cur_msg check.
+	 * IMR is only enabled for these interrupts while an IDMA chunk is
+	 * pending. Read the raw status so a timeout racing with the handler
+	 * cannot hide the completion behind a masked ISR.
+	 */
+	if (READ_ONCE(dws->idma_waiting)) {
+		u32 idma_status;
+
+		idma_status = dw_readl(dws, DW_SPI_RISR) &
+			      DW_SPI_HSSI_IDMA_INTR_MASK;
+		if (idma_status) {
+			dw_writel(dws, DW_SPI_IMR, 0);
+			dw_spi_hssi_idma_clear_status(dws);
+			WRITE_ONCE(dws->idma_status, idma_status);
+			WRITE_ONCE(dws->idma_waiting, false);
+			complete(&dws->idma_done);
+			return IRQ_HANDLED;
+		}
+	}
+
+	irq_status = dw_readl(dws, DW_SPI_ISR);
+	if (!(irq_status & DW_SPI_INT_MASK))
 		return IRQ_NONE;
 
 	if (!host->cur_msg) {
-		dw_spi_mask_intr(dws, 0xff);
+		dw_spi_mask_intr(dws, 0xffffffff);
 		return IRQ_HANDLED;
 	}
 
@@ -422,6 +449,11 @@ static int dw_spi_transfer_one(struct spi_controller *host,
 	};
 	int ret;
 
+	/* Multi-line phases are only supported through the spi-mem path. */
+	if (transfer->tx_nbits > SPI_NBITS_SINGLE ||
+	    transfer->rx_nbits > SPI_NBITS_SINGLE)
+		return -EOPNOTSUPP;
+
 	dws->dma_mapped = 0;
 	dws->n_bytes = spi_bpw_to_bytes(transfer->bits_per_word);
 	dws->tx = (void *)transfer->tx_buf;
@@ -442,7 +474,7 @@ static int dw_spi_transfer_one(struct spi_controller *host,
 	dws->dma_mapped = spi_xfer_is_dma_mapped(host, spi, transfer);
 
 	/* For poll mode just disable all interrupts */
-	dw_spi_mask_intr(dws, 0xff);
+	dw_spi_mask_intr(dws, 0xffffffff);
 
 	if (dws->dma_mapped) {
 		ret = dws->dma_ops->dma_setup(dws, transfer);
@@ -481,11 +513,84 @@ static int dw_spi_adjust_mem_op_size(struct spi_mem *mem, struct spi_mem_op *op)
 	return 0;
 }
 
+static int dw_spi_hssi_dummy_cycles(const struct spi_mem_op *op)
+{
+	unsigned int bits, cycles;
+
+	if (!op->dummy.nbytes)
+		return 0;
+
+	if (op->dummy.dtr ||
+	    (op->dummy.buswidth != 1 && op->dummy.buswidth != 2 &&
+	     op->dummy.buswidth != 4))
+		return -EINVAL;
+
+	bits = op->dummy.nbytes * BITS_PER_BYTE;
+	if (bits % op->dummy.buswidth)
+		return -EINVAL;
+
+	cycles = bits / op->dummy.buswidth;
+	if (cycles > FIELD_MAX(DW_HSSI_SPI_CTRLR0_WAIT_CYCLES_MASK))
+		return -EINVAL;
+
+	return cycles;
+}
+
+static bool dw_spi_internal_dma_supported(struct dw_spi *dws,
+					  const struct spi_mem_op *op)
+{
+	if (!dws->internal_dma || !dws->internal_dma_buf ||
+	    !dw_spi_ip_is(dws, HSSI) || dws->irq == IRQ_NOTCONNECTED)
+		return false;
+
+	/*
+	 * A zero-length DATA_IN op is a capability probe (e.g. the read
+	 * dirmap template built by spi-nor), so accept it here.
+	 */
+	if (op->data.dir != SPI_MEM_DATA_IN)
+		return false;
+
+	if (op->data.buswidth != 2 && op->data.buswidth != 4)
+		return false;
+
+	if (op->data.dtr || op->data.ecc || op->data.swap16)
+		return false;
+
+	if (op->cmd.nbytes != 1 || op->cmd.buswidth != 1 || op->cmd.dtr)
+		return false;
+
+	if (op->addr.nbytes != 3 && op->addr.nbytes != 4)
+		return false;
+
+	/*
+	 * Multi-line address/dummy phases are not validated on this
+	 * controller yet; only 1-1-2 and 1-1-4 reads are supported.
+	 */
+	if (op->addr.buswidth != 1)
+		return false;
+
+	if (op->addr.dtr)
+		return false;
+
+	if (op->dummy.nbytes && (op->dummy.dtr || op->dummy.buswidth != 1))
+		return false;
+
+	if (op->addr.val > ((1ULL << (op->addr.nbytes * BITS_PER_BYTE)) - 1))
+		return false;
+
+	return dw_spi_hssi_dummy_cycles(op) >= 0;
+}
+
 static bool dw_spi_supports_mem_op(struct spi_mem *mem,
 				   const struct spi_mem_op *op)
 {
-	if (op->data.buswidth > 1 || op->addr.buswidth > 1 ||
-	    op->dummy.buswidth > 1 || op->cmd.buswidth > 1)
+	struct dw_spi *dws = spi_controller_get_devdata(mem->spi->controller);
+	bool single_line = op->cmd.buswidth <= 1 &&
+			   (!op->addr.nbytes || op->addr.buswidth <= 1) &&
+			   (!op->dummy.nbytes || op->dummy.buswidth <= 1) &&
+			   (!op->data.nbytes || op->data.buswidth <= 1);
+
+	if (!single_line && !dw_spi_internal_dma_supported(dws, op))
 		return false;
 
 	return spi_mem_default_supports_op(mem, op);
@@ -649,6 +754,218 @@ static void dw_spi_stop_mem_op(struct dw_spi *dws, struct spi_device *spi)
 	dw_spi_enable_chip(dws, 1);
 }
 
+#define DW_SPI_HSSI_IDMA_MAX_CHUNK	SZ_64K
+
+static void dw_spi_hssi_idma_clear_status(struct dw_spi *dws)
+{
+	/* These clear registers are cleared on read, like ICR/RXOICR. */
+	dw_readl(dws, DW_SPI_TXOICR);
+	dw_readl(dws, DW_SPI_RXOICR);
+	dw_readl(dws, DW_SPI_RXUICR);
+	dw_readl(dws, DW_SPI_MSTICR);
+	dw_readl(dws, DW_SPI_ICR);
+	dw_readl(dws, DW_SPI_HSSI_AXIECR);
+	dw_readl(dws, DW_SPI_HSSI_DONECR);
+}
+
+static u64 dw_spi_hssi_idma_timeout_us(struct dw_spi *dws, unsigned int len)
+{
+	u64 xfer_us;
+
+	if (!dws->current_freq)
+		return USEC_PER_SEC;
+
+	xfer_us = DIV_ROUND_UP_ULL((u64)len * BITS_PER_BYTE * USEC_PER_SEC,
+				   dws->current_freq);
+
+	/* Generous margin for command/address/dummy and AXI latency. */
+	return max_t(u64, xfer_us * 3 + USEC_PER_SEC / 10, USEC_PER_SEC);
+}
+
+static void dw_spi_hssi_idma_cleanup(struct dw_spi *dws,
+				     struct spi_device *spi)
+{
+	dw_spi_enable_chip(dws, 0);
+	dw_spi_set_cs(spi, true);
+	dw_spi_hssi_hw_cleanup(dws);
+	dw_spi_enable_chip(dws, 1);
+}
+
+static int dw_spi_exec_mem_op_internal_dma(struct spi_mem *mem,
+					   const struct spi_mem_op *op)
+{
+	struct dw_spi *dws = spi_controller_get_devdata(mem->spi->controller);
+	struct dw_spi_cfg cfg = {
+		.tmode = DW_SPI_CTRLR0_TMOD_RO,
+		.dfs = 8,
+		.ndf = 0,
+	};
+	unsigned int remaining = op->data.nbytes;
+	unsigned int offset = 0;
+	unsigned int chunk, dma_len;
+	u32 spi_frf, cr0, ctrlr0, status, val, flash_addr;
+	u8 *dst = op->data.buf.in;
+	unsigned long time_left;
+	u64 timeout_us;
+	int dummy_cycles;
+	int ret = 0;
+
+	/*
+	 * idma_done/idma_status/idma_waiting are single-instance per
+	 * controller.  The SPI core serializes memory operations by holding
+	 * ctlr->bus_lock_mutex and ctlr->io_mutex around exec_op(), so only
+	 * the IRQ handler runs concurrently with this thread.
+	 */
+	lockdep_assert_held(&dws->host->io_mutex);
+
+	dummy_cycles = dw_spi_hssi_dummy_cycles(op);
+	if (dummy_cycles < 0)
+		return -EOPNOTSUPP;
+
+	cfg.freq = clamp(op->max_freq ? op->max_freq : mem->spi->max_speed_hz,
+			 1U, dws->max_mem_freq);
+
+	dw_spi_enable_chip(dws, 0);
+	dw_writel(dws, DW_SPI_IMR, 0);
+	dw_writel(dws, DW_SPI_DMACR, 0);
+	dw_writel(dws, DW_SPI_HSSI_SPI_CTRLR0, 0);
+	dw_writel(dws, DW_SPI_CTRLR1, 0);
+	dw_spi_hssi_idma_clear_status(dws);
+
+	dw_spi_update_config(dws, mem->spi, &cfg);
+
+	if (op->data.buswidth == 4)
+		spi_frf = DW_HSSI_CTRLR0_SPI_FRF_QUAD;
+	else
+		spi_frf = DW_HSSI_CTRLR0_SPI_FRF_DUAL;
+
+	cr0 = dw_readl(dws, DW_SPI_CTRLR0);
+	cr0 &= ~DW_HSSI_CTRLR0_SPI_FRF_MASK;
+	cr0 |= FIELD_PREP(DW_HSSI_CTRLR0_SPI_FRF_MASK, spi_frf);
+	dw_writel(dws, DW_SPI_CTRLR0, cr0);
+
+	ctrlr0 = DW_HSSI_SPI_CTRLR0_CLK_STRETCH_EN |
+		 FIELD_PREP(DW_HSSI_SPI_CTRLR0_WAIT_CYCLES_MASK,
+			    dummy_cycles) |
+		 FIELD_PREP(DW_HSSI_SPI_CTRLR0_INST_L_MASK,
+			    DW_HSSI_SPI_CTRLR0_INST_L_8BIT) |
+		 FIELD_PREP(DW_HSSI_SPI_CTRLR0_ADDR_L_MASK,
+			    op->addr.nbytes * 2) |
+		 FIELD_PREP(DW_HSSI_SPI_CTRLR0_TRANS_TYPE_MASK,
+			    DW_HSSI_SPI_CTRLR0_TRANS_TYPE_STD);
+	dw_writel(dws, DW_SPI_HSSI_SPI_CTRLR0, ctrlr0);
+
+	dw_writel(dws, DW_SPI_DMACR,
+		  DW_SPI_DMACR_AINC | DW_SPI_DMACR_IDMAE |
+		  FIELD_PREP(DW_SPI_DMACR_ATW_MASK,
+			     DW_SPI_DMACR_ATW_4BYTE));
+	dw_writel(dws, DW_SPI_HSSI_AXIAWLEN,
+		  FIELD_PREP(DW_SPI_HSSI_AXIAWLEN_AWLEN_MASK,
+			     DW_SPI_HSSI_AWLEN_8BEATS));
+	dw_writel(dws, DW_SPI_HSSI_SPIDR, op->cmd.opcode);
+
+	while (remaining) {
+		chunk = min(remaining, (unsigned int)DW_SPI_HSSI_IDMA_MAX_CHUNK);
+		dma_len = round_up(chunk, 4U);
+
+		reinit_completion(&dws->idma_done);
+		WRITE_ONCE(dws->idma_status, 0);
+		WRITE_ONCE(dws->idma_waiting, true);
+
+		/* AXI address and CS must be programmed for every chunk. */
+		dw_writel(dws, DW_SPI_HSSI_AXIAR0,
+			  lower_32_bits(dws->internal_dma_phys));
+		dw_writel(dws, DW_SPI_HSSI_AXIAR1,
+			  upper_32_bits(dws->internal_dma_phys) &
+			  DW_SPI_HSSI_AXIAR1_ADDR_MASK);
+		flash_addr = (u32)(op->addr.val + offset);
+		dw_writel(dws, DW_SPI_HSSI_SPIAR, flash_addr);
+		dw_writel(dws, DW_SPI_CTRLR1, dma_len - 1);
+		dw_spi_set_cs(mem->spi, false);
+		/*
+		 * Order the waiting flag and status before enabling the
+		 * interrupt and the controller so the IRQ handler always
+		 * observes them.  smp_mb() only orders normal memory accesses
+		 * on RISC-V, so use wmb() to also order the MMIO writes.
+		 */
+		wmb();
+		dw_writel(dws, DW_SPI_IMR, DW_SPI_HSSI_IDMA_INTR_MASK);
+		dw_spi_enable_chip(dws, 1);
+
+		timeout_us = dw_spi_hssi_idma_timeout_us(dws, dma_len);
+		time_left = wait_for_completion_timeout(&dws->idma_done,
+				usecs_to_jiffies((unsigned int)min_t(u64,
+					timeout_us, UINT_MAX)));
+		dw_writel(dws, DW_SPI_IMR, 0);
+		if (!time_left) {
+			/*
+			 * The completion may have raced with the timeout.  Drain
+			 * any in-flight handler and re-check the status captured
+			 * by it or still pending in the raw interrupt status.
+			 */
+			/*
+			 * Keep idma_waiting set until after synchronize_irq() so a
+			 * handler racing with the timeout can still publish its
+			 * status.  Any stale completion token is reset by the next
+			 * chunk's reinit_completion() (or the next exec_op()).
+			 */
+			if (dws->irq != IRQ_NOTCONNECTED)
+				synchronize_irq(dws->irq);
+			status = READ_ONCE(dws->idma_status);
+			if (!status)
+				status = dw_readl(dws, DW_SPI_RISR) &
+					 DW_SPI_HSSI_IDMA_INTR_MASK;
+			WRITE_ONCE(dws->idma_waiting, false);
+			if (!status) {
+				dev_err(&dws->host->dev,
+					"internal DMA read timeout: addr=0x%08x len=%u SSIENR=0x%08x RISR=0x%08x\n",
+					flash_addr, chunk,
+					dw_readl(dws, DW_SPI_SSIENR),
+					dw_readl(dws, DW_SPI_RISR));
+				ret = -ETIMEDOUT;
+				break;
+			}
+		} else {
+			WRITE_ONCE(dws->idma_waiting, false);
+			status = READ_ONCE(dws->idma_status);
+		}
+		if (status & DW_SPI_HSSI_ERR_INTR_MASK) {
+			dev_err(&dws->host->dev,
+				"internal DMA read error: addr=0x%08x len=%u RISR=0x%08x\n",
+				flash_addr, chunk, status);
+			ret = -EIO;
+			break;
+		}
+
+		/*
+		 * The Done interrupt can be raised before the controller has
+		 * cleared SSIENR.SSIC_EN.  Wait for it to become idle before
+		 * reading the DMA buffer or programming the next chunk.  This is
+		 * normally a single MMIO read.
+		 */
+		if (readl_poll_timeout(dws->regs + DW_SPI_SSIENR, val,
+				       !(val & BIT(0)), 10, timeout_us)) {
+			dev_err(&dws->host->dev,
+				"internal DMA controller did not become idle: addr=0x%08x SSIENR=0x%08x\n",
+				flash_addr, val);
+			ret = -ETIMEDOUT;
+			break;
+		}
+
+		dw_spi_hssi_idma_clear_status(dws);
+		rmb();
+		memcpy(dst, dws->internal_dma_buf, chunk);
+
+		dst += chunk;
+		offset += chunk;
+		remaining -= chunk;
+	}
+
+	dw_spi_hssi_idma_cleanup(dws, mem->spi);
+
+	return ret;
+}
+
 /*
  * The SPI memory operation implementation below is the best choice for the
  * devices, which are selected by the native chip-select lane. It's
@@ -664,6 +981,9 @@ static int dw_spi_exec_mem_op(struct spi_mem *mem, const struct spi_mem_op *op)
 	unsigned long flags;
 	int ret;
 
+	if (op->data.nbytes && dw_spi_internal_dma_supported(dws, op))
+		return dw_spi_exec_mem_op_internal_dma(mem, op);
+
 	/*
 	 * Collect the outbound data into a single buffer to speed the
 	 * transmission up at least on the initial stage.
@@ -677,8 +997,9 @@ static int dw_spi_exec_mem_op(struct spi_mem *mem, const struct spi_mem_op *op)
 	 * operation. Transmit-only mode is suitable for the rest of them.
 	 */
 	cfg.dfs = 8;
+	cfg.ndf = 0;
 	cfg.freq = clamp(op->max_freq, 0U, dws->max_mem_freq);
-	if (op->data.dir == SPI_MEM_DATA_IN) {
+	if (op->data.dir == SPI_MEM_DATA_IN && op->data.nbytes) {
 		cfg.tmode = DW_SPI_CTRLR0_TMOD_EPROMREAD;
 		cfg.ndf = op->data.nbytes;
 	} else {
@@ -689,7 +1010,7 @@ static int dw_spi_exec_mem_op(struct spi_mem *mem, const struct spi_mem_op *op)
 
 	dw_spi_update_config(dws, mem->spi, &cfg);
 
-	dw_spi_mask_intr(dws, 0xff);
+	dw_spi_mask_intr(dws, 0xffffffff);
 
 	dw_spi_enable_chip(dws, 1);
 
@@ -786,15 +1107,23 @@ static int dw_spi_setup(struct spi_device *spi)
 		if (!chip)
 			return -ENOMEM;
 		spi_set_ctldata(spi, chip);
-		/* Get specific / default rx-sample-delay */
+		/*
+		 * "rx-sample-delay-steps" is the raw RX_SAMPLE_DLY hardware
+		 * step count (ssi_clk cycles); "rx-sample-delay-ns" is kept
+		 * as a fallback with conversion using the real clock period.
+		 */
 		if (device_property_read_u32(&spi->dev,
-					     "rx-sample-delay-ns",
-					     &rx_sample_dly_ns) != 0)
-			/* Use default controller value */
-			rx_sample_dly_ns = dws->def_rx_sample_dly_ns;
-		chip->rx_sample_dly = DIV_ROUND_CLOSEST(rx_sample_dly_ns,
-							NSEC_PER_SEC /
-							dws->max_freq);
+					     "rx-sample-delay-steps",
+					     &chip->rx_sample_dly) != 0) {
+			if (device_property_read_u32(&spi->dev,
+						     "rx-sample-delay-ns",
+						     &rx_sample_dly_ns) != 0)
+				/* Use default controller value */
+				rx_sample_dly_ns = dws->def_rx_sample_dly_ns;
+			chip->rx_sample_dly = DIV_ROUND_CLOSEST_ULL(
+				(u64)rx_sample_dly_ns * dws->max_freq,
+				NSEC_PER_SEC);
+		}
 	}
 
 	/*
@@ -920,6 +1249,18 @@ int dw_spi_add_host(struct device *dev, struct dw_spi *dws)
 	/* Basic HW init */
 	dw_spi_hw_init(dev, dws);
 
+	init_completion(&dws->idma_done);
+
+	if (dws->internal_dma) {
+		dws->internal_dma_buf = dmam_alloc_coherent(dev, SZ_64K,
+							    &dws->internal_dma_phys,
+							    GFP_KERNEL);
+		if (!dws->internal_dma_buf) {
+			dev_warn(dev, "internal DMA buffer allocation failed, falling back to PIO\n");
+			dws->internal_dma = false;
+		}
+	}
+
 	ret = request_irq(dws->irq, dw_spi_irq, IRQF_SHARED, dev_name(dev),
 			  host);
 	if (ret < 0 && ret != -ENOTCONN) {
@@ -931,6 +1272,8 @@ int dw_spi_add_host(struct device *dev, struct dw_spi *dws)
 
 	host->use_gpio_descriptors = true;
 	host->mode_bits = SPI_CPOL | SPI_CPHA | SPI_LOOP;
+	if (dws->internal_dma)
+		host->mode_bits |= SPI_RX_DUAL | SPI_RX_QUAD;
 	if (dws->caps & DW_SPI_CAP_DFS32)
 		host->bits_per_word_mask = SPI_BPW_RANGE_MASK(4, 32);
 	else

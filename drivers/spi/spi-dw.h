@@ -62,6 +62,17 @@
 #define DW_SPI_RX_SAMPLE_DLY		0xf0
 #define DW_SPI_CS_OVERRIDE		0xf4
 
+/* SSIv2/HSSI internal AXI DMA registers */
+#define DW_SPI_HSSI_AXIAWLEN		0x50
+#define DW_SPI_HSSI_AXIARLEN		0x54
+#define DW_SPI_HSSI_SPI_CTRLR0		0xf4
+#define DW_SPI_HSSI_SPIDR		0x120
+#define DW_SPI_HSSI_SPIAR		0x124
+#define DW_SPI_HSSI_AXIAR0		0x128
+#define DW_SPI_HSSI_AXIAR1		0x12c
+#define DW_SPI_HSSI_AXIECR		0x130
+#define DW_SPI_HSSI_DONECR		0x134
+
 /* Bit fields in CTRLR0 (DWC APB SSI) */
 #define DW_PSSI_CTRLR0_DFS_MASK			GENMASK(3, 0)
 #define DW_PSSI_CTRLR0_DFS32_MASK		GENMASK(20, 16)
@@ -93,7 +104,22 @@
 #define DW_HSSI_CTRLR0_SCPOL			BIT(9)
 #define DW_HSSI_CTRLR0_TMOD_MASK		GENMASK(11, 10)
 #define DW_HSSI_CTRLR0_SRL			BIT(13)
+#define DW_HSSI_CTRLR0_SPI_FRF_MASK		GENMASK(23, 22)
+#define DW_HSSI_CTRLR0_SPI_FRF_STANDARD		0
+#define DW_HSSI_CTRLR0_SPI_FRF_DUAL		1
+#define DW_HSSI_CTRLR0_SPI_FRF_QUAD		2
 #define DW_HSSI_CTRLR0_MST			BIT(31)
+
+/* Bit fields in SPI_CTRLR0 (HSSI) */
+#define DW_HSSI_SPI_CTRLR0_TRANS_TYPE_MASK	GENMASK(1, 0)
+#define DW_HSSI_SPI_CTRLR0_ADDR_L_MASK		GENMASK(5, 2)
+#define DW_HSSI_SPI_CTRLR0_INST_L_MASK		GENMASK(9, 8)
+#define DW_HSSI_SPI_CTRLR0_WAIT_CYCLES_MASK	GENMASK(15, 11)
+#define DW_HSSI_SPI_CTRLR0_CLK_STRETCH_EN	BIT(30)
+#define DW_HSSI_SPI_CTRLR0_TRANS_TYPE_STD	0
+/* Instruction standard, address/dummy/data use CTRLR0.SPI_FRF (1-x-x). */
+#define DW_HSSI_SPI_CTRLR0_TRANS_TYPE_INST_STD_ADDR_SPI_FRF	1
+#define DW_HSSI_SPI_CTRLR0_INST_L_8BIT		2
 
 /* Bit fields in CTRLR1 */
 #define DW_SPI_NDF_MASK				GENMASK(15, 0)
@@ -116,10 +142,32 @@
 #define DW_SPI_INT_RXOI				BIT(3)
 #define DW_SPI_INT_RXFI				BIT(4)
 #define DW_SPI_INT_MSTI				BIT(5)
+#define DW_SPI_INT_XRXOI			BIT(6)
+#define DW_SPI_INT_TXUI				BIT(7)
+#define DW_SPI_INT_AXIE				BIT(8)
+#define DW_SPI_INT_SPITE			BIT(10)
+#define DW_SPI_INT_DONE				BIT(11)
+#define DW_SPI_HSSI_ERR_INTR_MASK \
+	(DW_SPI_INT_TXOI | DW_SPI_INT_RXUI | DW_SPI_INT_RXOI | \
+	 DW_SPI_INT_XRXOI | DW_SPI_INT_TXUI | DW_SPI_INT_AXIE | \
+	 DW_SPI_INT_SPITE)
+#define DW_SPI_HSSI_IDMA_INTR_MASK \
+	(DW_SPI_INT_DONE | DW_SPI_HSSI_ERR_INTR_MASK)
 
 /* Bit fields in DMACR */
 #define DW_SPI_DMACR_RDMAE			BIT(0)
 #define DW_SPI_DMACR_TDMAE			BIT(1)
+#define DW_SPI_DMACR_IDMAE			BIT(2)
+#define DW_SPI_DMACR_ATW_MASK			GENMASK(4, 3)
+#define DW_SPI_DMACR_ATW_4BYTE			2
+#define DW_SPI_DMACR_AINC			BIT(6)
+
+/* Bit fields in AXIAWLEN */
+#define DW_SPI_HSSI_AXIAWLEN_AWLEN_MASK		GENMASK(15, 8)
+#define DW_SPI_HSSI_AWLEN_8BEATS		7
+
+/* Bit fields in AXIAR1 */
+#define DW_SPI_HSSI_AXIAR1_ADDR_MASK		GENMASK(1, 0)
 
 /* Mem/DMA operations helpers */
 #define DW_SPI_WAIT_RETRIES			5
@@ -183,6 +231,14 @@ struct dw_spi {
 
 	/* Custom memory operations */
 	struct spi_controller_mem_ops mem_ops;
+
+	/* SSIv2/HSSI internal AXI DMA */
+	bool			internal_dma;
+	void			*internal_dma_buf;
+	dma_addr_t		internal_dma_phys;
+	struct completion	idma_done;
+	u32			idma_status;
+	bool			idma_waiting;
 
 	/* DMA info */
 	struct dma_chan		*txchan;
@@ -265,6 +321,40 @@ static inline void dw_spi_umask_intr(struct dw_spi *dws, u32 mask)
 }
 
 /*
+ * Clear all HSSI-specific state (including boot_ram's internal-DMA setup) while
+ * the controller is disabled.  SPI2 (0x64000000) has the HSSI register layout
+ * but no internal AXI DMA block, so only touch the DMA address registers when
+ * internal DMA has actually been enabled on this controller.
+ */
+static inline void dw_spi_hssi_hw_cleanup(struct dw_spi *dws)
+{
+	dw_writel(dws, DW_SPI_IMR, 0);
+	dw_writel(dws, DW_SPI_DMACR, 0);
+	dw_writel(dws, DW_SPI_HSSI_SPI_CTRLR0, 0);
+	dw_writel(dws, DW_SPI_CTRLR1, 0);
+	dw_writel(dws, DW_SPI_SER, 0);
+	dw_writel(dws, DW_SPI_CTRLR0, 0);
+	dw_writel(dws, DW_SPI_RX_SAMPLE_DLY, 0);
+	dw_writel(dws, DW_SPI_HSSI_AXIAWLEN, 0);
+	dw_writel(dws, DW_SPI_HSSI_SPIDR, 0);
+	if (dws->internal_dma) {
+		dw_writel(dws, DW_SPI_HSSI_SPIAR, 0);
+		dw_writel(dws, DW_SPI_HSSI_AXIAR0, 0);
+		dw_writel(dws, DW_SPI_HSSI_AXIAR1, 0);
+	}
+	dw_readl(dws, DW_SPI_TXOICR);
+	dw_readl(dws, DW_SPI_RXOICR);
+	dw_readl(dws, DW_SPI_RXUICR);
+	dw_readl(dws, DW_SPI_MSTICR);
+	dw_readl(dws, DW_SPI_ICR);
+	dw_readl(dws, DW_SPI_HSSI_AXIECR);
+	dw_readl(dws, DW_SPI_HSSI_DONECR);
+	/* Force the cached BAUDR/RX sample delay to be reprogrammed. */
+	dws->current_freq = 0;
+	dws->cur_rx_sample_dly = ~0U;
+}
+
+/*
  * This disables the SPI controller, interrupts, clears the interrupts status
  * and CS, then re-enables the controller back. Transmit and receive FIFO
  * buffers are cleared when the device is disabled.
@@ -272,15 +362,19 @@ static inline void dw_spi_umask_intr(struct dw_spi *dws, u32 mask)
 static inline void dw_spi_reset_chip(struct dw_spi *dws)
 {
 	dw_spi_enable_chip(dws, 0);
-	dw_spi_mask_intr(dws, 0xff);
+	dw_writel(dws, DW_SPI_IMR, 0);
 	dw_readl(dws, DW_SPI_ICR);
 	dw_writel(dws, DW_SPI_SER, 0);
+	if (dw_spi_ip_is(dws, HSSI))
+		dw_spi_hssi_hw_cleanup(dws);
 	dw_spi_enable_chip(dws, 1);
 }
 
 static inline void dw_spi_shutdown_chip(struct dw_spi *dws)
 {
 	dw_spi_enable_chip(dws, 0);
+	if (dw_spi_ip_is(dws, HSSI))
+		dw_spi_hssi_hw_cleanup(dws);
 	dw_spi_set_clk(dws, 0);
 }
 

@@ -223,7 +223,10 @@ static int dw_spi_hssi_init(struct platform_device *pdev,
 {
 	dwsmmio->dws.ip = DW_HSSI_ID;
 
-	dw_spi_dma_setup_generic(&dwsmmio->dws);
+	if (device_property_read_bool(&pdev->dev, "linkedsemi,internal-dma"))
+		dwsmmio->dws.internal_dma = true;
+	else if (device_property_present(&pdev->dev, "dmas"))
+		dw_spi_dma_setup_generic(&dwsmmio->dws);
 
 	return 0;
 }
