@@ -167,4 +167,5 @@ obj-$(CONFIG_X86)			+= x86/
 endif
 obj-y					+= xilinx/
 obj-$(CONFIG_ARCH_ZYNQ)			+= zynq/
+obj-$(CONFIG_LINKEDSEMI_SYSC)		+= linkedsemi/
 obj-$(CONFIG_COMMON_CLK_ZYNQMP)         += zynqmp/

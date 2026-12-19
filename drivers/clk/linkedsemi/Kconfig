@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: GPL-2.0-only
+config LINKEDSEMI_SYSC
+	tristate
+
+config CLK_LS2010
+	tristate "LinkedSemi LS2010 clock driver"
+	depends on ARCH_LINKEDSEMI || COMPILE_TEST
+	depends on OF
+	select LINKEDSEMI_SYSC
+	help
+	  Clock driver for the LinkedSemi LS2010 SoC.  It exposes the CPU0,
+	  CPU1, DDR, peripheral and PIPE clock domains through the common
+	  clock framework, including muxes, dividers, gates, fixed clocks and
+	  the shared system controller access helpers used by other LS2010
+	  drivers.
