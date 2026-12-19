@@ -121,6 +121,17 @@ static int ls_wdt_set_timeout(struct watchdog_device *wdd, unsigned int timeout_
 	return 0;
 }
 
+static unsigned int ls_wdt_get_timeleft(struct watchdog_device *wdd)
+{
+	struct ls_wdt *wdt = watchdog_get_drvdata(wdd);
+
+	if (!watchdog_active(wdd) && !watchdog_hw_running(wdd)) {
+		return wdd->timeout;
+	}
+
+	return readl(wdt->base + LS_IWDT_CNT) / wdt->rate;
+}
+
 static const struct watchdog_info ls_wdt_info = {
 	.options	= WDIOF_SETTIMEOUT | WDIOF_KEEPALIVEPING | WDIOF_MAGICCLOSE,
 	.identity	= "Linkedsemi IWDT",
@@ -132,6 +143,7 @@ static const struct watchdog_ops ls_wdt_ops = {
 	.stop		= ls_wdt_stop,
 	.ping		= ls_wdt_ping,
 	.set_timeout	= ls_wdt_set_timeout,
+	.get_timeleft	= ls_wdt_get_timeleft,
 };
 
 static int ls_wdt_probe(struct platform_device *pdev)
