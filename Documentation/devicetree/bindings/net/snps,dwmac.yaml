@@ -34,6 +34,7 @@ select:
           - snps,dwmac-5.10a
           - snps,dwmac-5.20
           - snps,dwmac-5.30a
+          - linkedsemi,ls2010-dwmac
           - snps,dwxgmac
           - snps,dwxgmac-2.10
 
@@ -104,6 +105,7 @@ properties:
         - snps,dwmac-5.10a
         - snps,dwmac-5.20
         - snps,dwmac-5.30a
+        - linkedsemi,ls2010-dwmac
         - snps,dwxgmac
         - snps,dwxgmac-2.10
         - sophgo,sg2042-dwmac
@@ -141,7 +143,6 @@ properties:
 
   clocks:
     minItems: 1
-    maxItems: 10
     additionalItems: true
     items:
       - description: GMAC main clock
@@ -153,7 +154,6 @@ properties:
 
   clock-names:
     minItems: 1
-    maxItems: 10
     additionalItems: true
     contains:
       enum:
@@ -656,6 +656,24 @@ allOf:
     then:
       properties:
         snps,tso: false
+  - if:
+      properties:
+        compatible:
+          contains:
+            enum:
+              - linkedsemi,ls2010-dwmac
+    then:
+      properties:
+        clocks:
+          maxItems: 13
+        clock-names:
+          maxItems: 13
+    else:
+      properties:
+        clocks:
+          maxItems: 10
+        clock-names:
+          maxItems: 10
 
 additionalProperties: true
 
