@@ -14303,6 +14303,22 @@ F:	include/linux/linear_range.h
 F:	lib/linear_ranges.c
 F:	lib/tests/test_linear_ranges.c
 
+LINKEDSEMI LS2010 SOC SUPPORT
+M:	liuhangtao <htliu@linkedsemi.com>
+L:	linux-riscv@lists.infradead.org
+S:	Maintained
+F:	Documentation/devicetree/bindings/*/linkedsemi,*.yaml
+F:	arch/riscv/boot/dts/linkedsemi/
+F:	drivers/clk/linkedsemi/
+F:	drivers/gpio/gpio-linkedsemi.c
+F:	drivers/i2c/busses/i2c-linkedsemi.c
+F:	drivers/mmc/host/sdhci-of-dwcmshc-ls2010.c
+F:	drivers/net/ethernet/stmicro/stmmac/dwmac-ls2010.c
+F:	drivers/pinctrl/linkedsemi/
+F:	drivers/reset/linkedsemi/
+F:	include/dt-bindings/*/linkedsemi,ls2010-*.h
+F:	include/linux/linkedsemi/
+
 LINUX FOR POWER MACINTOSH
 L:	linuxppc-dev@lists.ozlabs.org
 S:	Orphan
