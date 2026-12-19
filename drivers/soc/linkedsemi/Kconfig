@@ -73,6 +73,21 @@ config ESPI_MMBI_LINKEDSEMI
 	  This support is also available as a module. The module will be
 	  called linkedsemi-espi-mmbi.
 
+config PCIE_HELPER_LINKEDSEMI
+	tristate "Linkedsemi LS2010 PCIe helper"
+	depends on OF && DMA_ENGINE && MFD_SYSCON
+	help
+	  Common helper functions for Linkedsemi LS2010 PCIe drivers.
+	  The DMA helpers request channels from the pcie0_dma and
+	  pcie1_dma controllers through the device tree dmas and
+	  dma-names properties, and provide channel release and transfer
+	  helpers. The MSI helpers parse the msi-addr-syscon and
+	  msi-data-syscon properties, map the MSI address and write the
+	  MSI data to raise interrupts.
+
+	  This support is also available as a module. The module will be
+	  called linkedsemi-pcie-helper.
+
 config PCIE_MMBI_LINKEDSEMI
 	tristate "Linkedsemi LS2010 PCIe MMBI endpoint function"
 	depends on PCI_ENDPOINT
