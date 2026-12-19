@@ -1596,4 +1596,17 @@ config I2C_VIRTIO
           This driver can also be built as a module. If so, the module
           will be called i2c-virtio.
 
+config I2C_LINKEDSEMI
+	tristate "Linkedsemi LS2010 I2C controller"
+	depends on I2C && OF
+	select I2C_SMBUS
+	help
+	  Say yes to enable the I2C controller driver for the Linkedsemi
+	  LS2010 SoC. This controller is an STM32-style I2C IP with an
+	  8-entry TX/RX FIFO and supports master operation at standard
+	  (100 kHz), fast (400 kHz) and fast-plus (1 MHz) bus speeds.
+
+	  This driver can also be built as a module. If so, the module
+	  will be called i2c-linkedsemi.
+
 endmenu
