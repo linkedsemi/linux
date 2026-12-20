@@ -22,6 +22,222 @@
 
 #include "linkedsemi-pcie-helper.h"
 
+#define LS_PCIE_ATU_MAX_REGIONS			32
+#define LS_PCIE_ATU_REGION_STRIDE		0x200
+#define LS_PCIE_ATU_INBOUND_OFFSET		0x100
+
+#define LS_PCIE_ATU_REGION_CTRL1		0x000
+#define LS_PCIE_ATU_REGION_CTRL2		0x004
+#define LS_PCIE_ATU_LOWER_BASE			0x008
+#define LS_PCIE_ATU_UPPER_BASE			0x00c
+#define LS_PCIE_ATU_LIMIT			0x010
+#define LS_PCIE_ATU_LOWER_TARGET		0x014
+#define LS_PCIE_ATU_UPPER_TARGET		0x018
+#define LS_PCIE_ATU_UPPER_LIMIT			0x020
+
+#define LS_PCIE_ATU_ENABLE			BIT(31)
+#define LS_PCIE_ATU_INCREASE_REGION_SIZE	BIT(13)
+#define LS_PCIE_ATU_FUNC_NUM_SHIFT		20
+#define LS_PCIE_ATU_OUTBOUND_HEADER_SUBSTITUTE_EN	BIT(23)
+#define LS_PCIE_ATU_OUTBOUND_DMA_BYPASS		BIT(27)
+#define LS_PCIE_ATU_OUTBOUND_TAG_MASK		GENMASK(15, 8)
+#define LS_PCIE_ATU_OUTBOUND_TAG_SHIFT		8
+#define LS_PCIE_ATU_OUTBOUND_TAG_SUBSTITUTE_EN	BIT(16)
+
+#define LS_PCIE_ATU_TYPE_MSG			0x10
+
+int linkedsemi_pcie_atu_info_init(struct device *dev,
+				  struct pcie_atu_info *info,
+				  const char *propname)
+{
+	unsigned int args[2];
+	struct regmap *syscon_atu;
+	struct device_node *np;
+	int ret;
+
+	if (!dev || !info || !propname || !dev->of_node)
+		return -EINVAL;
+
+	np = dev->of_node;
+
+	syscon_atu = syscon_regmap_lookup_by_phandle_args(np, propname, 2,
+							  args);
+	if (IS_ERR(syscon_atu)) {
+		ret = PTR_ERR(syscon_atu);
+		return dev_err_probe(dev, ret,
+				     "failed to get %s syscon\n", propname);
+	}
+
+	if (args[0] > U8_MAX || args[1] > 1)
+		return dev_err_probe(dev, -EINVAL,
+				     "invalid ATU info in %s\n", propname);
+
+	info->syscon_atu = syscon_atu;
+	info->atu_idx = args[0];
+	info->inbound = args[1];
+
+	return 0;
+}
+EXPORT_SYMBOL_GPL(linkedsemi_pcie_atu_info_init);
+
+static int linkedsemi_pcie_atu_program(struct pcie_atu_info *info,
+				       u32 ctrl1, u32 ctrl2,
+				       u64 base_addr, u64 limit_addr,
+				       u64 target_addr)
+{
+	struct regmap *map;
+	unsigned int base;
+	int ret;
+
+	if (!info || !info->syscon_atu ||
+	    info->atu_idx >= LS_PCIE_ATU_MAX_REGIONS)
+		return -EINVAL;
+
+	map = info->syscon_atu;
+	base = info->atu_idx * LS_PCIE_ATU_REGION_STRIDE;
+	if (info->inbound)
+		base += LS_PCIE_ATU_INBOUND_OFFSET;
+
+	ret = regmap_write(map, base + LS_PCIE_ATU_REGION_CTRL2, 0);
+	if (ret)
+		return ret;
+	ret = regmap_write(map, base + LS_PCIE_ATU_LOWER_BASE,
+			   lower_32_bits(base_addr));
+	if (ret)
+		return ret;
+	ret = regmap_write(map, base + LS_PCIE_ATU_UPPER_BASE,
+			   upper_32_bits(base_addr));
+	if (ret)
+		return ret;
+	ret = regmap_write(map, base + LS_PCIE_ATU_LIMIT,
+			   lower_32_bits(limit_addr));
+	if (ret)
+		return ret;
+	ret = regmap_write(map, base + LS_PCIE_ATU_LOWER_TARGET,
+			   lower_32_bits(target_addr));
+	if (ret)
+		return ret;
+	ret = regmap_write(map, base + LS_PCIE_ATU_UPPER_TARGET,
+			   upper_32_bits(target_addr));
+	if (ret)
+		return ret;
+	ret = regmap_write(map, base + LS_PCIE_ATU_UPPER_LIMIT,
+			   upper_32_bits(limit_addr));
+	if (ret)
+		return ret;
+	ret = regmap_write(map, base + LS_PCIE_ATU_REGION_CTRL1, ctrl1);
+	if (ret)
+		return ret;
+
+	return regmap_write(map, base + LS_PCIE_ATU_REGION_CTRL2, ctrl2);
+}
+
+int linkedsemi_pcie_atu_config_inbound(struct pcie_atu_info *info,
+				       u32 ctrl1, u32 ctrl2,
+				       u64 target_addr, u64 base_addr,
+				       u64 limit_addr)
+{
+	if (!info || !info->inbound)
+		return -EINVAL;
+
+	return linkedsemi_pcie_atu_program(info, ctrl1,
+					   ctrl2 | LS_PCIE_ATU_ENABLE,
+					   base_addr, limit_addr, target_addr);
+}
+EXPORT_SYMBOL_GPL(linkedsemi_pcie_atu_config_inbound);
+
+int linkedsemi_pcie_atu_config_outbound(struct pcie_atu_info *info,
+					u8 function, u32 type, u8 code,
+					u64 local_addr, u64 pcie_addr,
+					u64 size)
+{
+	u64 limit_addr;
+	u32 ctrl1, ctrl2;
+
+	if (!info || info->inbound || !size || function > 7)
+		return -EINVAL;
+
+	limit_addr = local_addr + size - 1;
+	if (limit_addr < local_addr)
+		return -EINVAL;
+
+	ctrl1 = type | ((u32)function << LS_PCIE_ATU_FUNC_NUM_SHIFT);
+	if (upper_32_bits(limit_addr) > upper_32_bits(local_addr))
+		ctrl1 |= LS_PCIE_ATU_INCREASE_REGION_SIZE;
+
+	ctrl2 = LS_PCIE_ATU_ENABLE;
+	if (type & LS_PCIE_ATU_TYPE_MSG)
+		ctrl2 |= LS_PCIE_ATU_OUTBOUND_HEADER_SUBSTITUTE_EN | code;
+	else
+		ctrl2 |= LS_PCIE_ATU_OUTBOUND_DMA_BYPASS;
+
+	return linkedsemi_pcie_atu_program(info, ctrl1, ctrl2, local_addr,
+					   limit_addr, pcie_addr);
+}
+EXPORT_SYMBOL_GPL(linkedsemi_pcie_atu_config_outbound);
+
+int linkedsemi_pcie_atu_update_outbound_msg(struct pcie_atu_info *info,
+					    u32 type, u64 target_addr, u8 tag)
+{
+	struct regmap *map;
+	unsigned int base;
+	u32 ctrl1, ctrl2;
+	int ret;
+
+	if (!info || !info->syscon_atu || info->inbound ||
+	    info->atu_idx >= LS_PCIE_ATU_MAX_REGIONS)
+		return -EINVAL;
+
+	map = info->syscon_atu;
+	base = info->atu_idx * LS_PCIE_ATU_REGION_STRIDE;
+
+	ret = regmap_read(map, base + LS_PCIE_ATU_REGION_CTRL1, &ctrl1);
+	if (ret)
+		return ret;
+	ctrl1 = (ctrl1 & ~0x1f) | (type & 0x1f);
+	ret = regmap_write(map, base + LS_PCIE_ATU_REGION_CTRL1, ctrl1);
+	if (ret)
+		return ret;
+
+	ret = regmap_write(map, base + LS_PCIE_ATU_LOWER_TARGET,
+			   lower_32_bits(target_addr));
+	if (ret)
+		return ret;
+	ret = regmap_write(map, base + LS_PCIE_ATU_UPPER_TARGET,
+			   upper_32_bits(target_addr));
+	if (ret)
+		return ret;
+
+	ret = regmap_read(map, base + LS_PCIE_ATU_REGION_CTRL2, &ctrl2);
+	if (ret)
+		return ret;
+	ctrl2 &= ~(LS_PCIE_ATU_OUTBOUND_TAG_MASK |
+		   LS_PCIE_ATU_OUTBOUND_TAG_SUBSTITUTE_EN);
+	if (tag)
+		ctrl2 |= ((u32)tag << LS_PCIE_ATU_OUTBOUND_TAG_SHIFT) |
+			 LS_PCIE_ATU_OUTBOUND_TAG_SUBSTITUTE_EN;
+
+	return regmap_write(map, base + LS_PCIE_ATU_REGION_CTRL2, ctrl2);
+}
+EXPORT_SYMBOL_GPL(linkedsemi_pcie_atu_update_outbound_msg);
+
+int linkedsemi_pcie_atu_disable(struct pcie_atu_info *info)
+{
+	unsigned int base;
+
+	if (!info || !info->syscon_atu ||
+	    info->atu_idx >= LS_PCIE_ATU_MAX_REGIONS)
+		return -EINVAL;
+
+	base = info->atu_idx * LS_PCIE_ATU_REGION_STRIDE;
+	if (info->inbound)
+		base += LS_PCIE_ATU_INBOUND_OFFSET;
+
+	return regmap_write(info->syscon_atu,
+			    base + LS_PCIE_ATU_REGION_CTRL2, 0);
+}
+EXPORT_SYMBOL_GPL(linkedsemi_pcie_atu_disable);
+
 int linkedsemi_pcie_msi_info_init(struct device *dev, struct pcie_msi_info *info)
 {
 	struct regmap *syscon_msi_addr, *syscon_msi_data;

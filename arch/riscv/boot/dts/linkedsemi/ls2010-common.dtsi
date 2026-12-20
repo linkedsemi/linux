@@ -932,6 +932,15 @@
 			};
 		};
 
+		/*
+		 * PCIe iATU unroll registers (DBI base + 0x300000).
+		 * 默认情况下 Linux 只使用后 16 个 ATU（idx 16-31）。
+		 */
+		pcie0_atu: syscon@90300000 {
+			compatible = "syscon";
+			reg = <0x0 0x90300000 0x0 0x4000>;
+		};
+
 		pcie0_dma: dma-controller@90380000 {
 			compatible = "linkedsemi,dw-edma";
 			reg = <0x0 0x90380000 0x0 0x1000>;
@@ -942,6 +951,25 @@
 			/* 通道号：0-7 写通道，8-15 读通道 */
 			#dma-cells = <1>;
 			status = "disabled";
+		};
+
+		pcie0_mctp: pcie-mctp@0 {
+			compatible = "linkedsemi,ls-pcie-mctp";
+			dmas = <&pcie0_dma 0>;
+			dma-names = "tx";
+			syscon-rx = <&pipe_syscon 0xbac>;
+			syscon-bdf = <&pipe_syscon 0xbfc>;
+			msgd-inbound = <&pcie0_atu 16 1>;
+			msgd-outbound = <&pcie0_atu 16 0>;
+			/* Use the last 4KB of the 64-bit address space for MSGD */
+			msgd-tx-addr = <0xffffffff 0xfffff000>;
+			interrupts = <193 4>;
+			status = "disabled";
+		};
+
+		pcie1_atu: syscon@90700000 {
+			compatible = "syscon";
+			reg = <0x0 0x90700000 0x0 0x4000>;
 		};
 
 		pcie1_dma: dma-controller@90780000 {

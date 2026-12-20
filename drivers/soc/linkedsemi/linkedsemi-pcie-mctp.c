@@ -16,9 +16,12 @@
 #include <linux/resource.h>
 #include <linux/types.h>
 #include <linux/poll.h>
+#include <linux/dma-mapping.h>
+#include <linux/property.h>
+#include <linux/sizes.h>
 #include <uapi/linux/poll.h>
-#include "pcie-linkedsemi.h"
 #include <uapi/linux/aspeed-mctp.h>
+#include "linkedsemi-pcie-helper.h"
 #define MCTP_RX_FIFO_CTRL_OFFSET 0x0
 #define MCTP_RX_FIFO_POP_BIT BIT(6)
 #define MCTP_RX_FIFO_WCLR_BIT BIT(7)
@@ -38,7 +41,16 @@
 #define MCTP_RX_FIFO_EMPTY_INT_MASK BIT(13)
 #define MCTP_RX_FIFO_WARN_LEVEL_INT_MASK BIT(14)
 #define MCTP_RX_FIFO_LEVEL_MASK GENMASK(5,0)
+#define CBUF_INCR_512 8
+#define CBUF_INCR_SIZE(incr) (2U << (incr))
 #define RX_CBUF_INCR CBUF_INCR_512
+
+#define LS_PCIE_MCTP_ATU_REGION_SIZE SZ_4K
+#define PCIE_ATU_TYPE_MSG 0x10
+#define PCIE_IN_ATU_FUZZY_TYPE_MATCH_EN BIT(27)
+#define PCIE_IN_ATU_SINGLE_ADDR_LOC_TRANS_EN BIT(23)
+#define PCIE_IN_ATU_MSG_TYPE_MATCH_EN BIT(13)
+#define LS_PCIE_MCTP_MSG_CODE 0x7f
 
 #define PCIE_VDM_HDR_SIZE 16
 #define LS_PCIE_MCTP_MTU 256
@@ -58,10 +70,6 @@
 
 #define MCTP_EID_INFO_MAX 256
 #define MCTP_PAYLOAD_SIZE(hdr) (4*(((((uint8_t *)hdr)[2] & MCTP_RX_DATA0_LENGTH_HIGH_MASK) << 8) | ((uint8_t *)hdr)[3]))
-#define IATU_REGION_CTRL2_OFF_OUTBOUND_0_TAGMASK 0xff00
-#define IATU_REGION_CTRL2_OFF_OUTBOUND_0_TAGPOS 8
-
-const phys_addr_t msgd_tx_addr = 0xFFFFFFFFFFFF0000ULL; // Use the last 64KB of the 64-bit address space for MSGD
 
 enum mctp_pcie_vdm_route_type {
 	MCTP_PCIE_VDM_ROUTE_TO_RC = 0,
@@ -89,51 +97,53 @@ struct mctp_pcie_payload {
 };
 
 struct mctp_pcie_tx_packet {
-    struct list_head head;
+	struct list_head head;
 	struct mctp_pcie_payload *payload;
-    dma_addr_t payload_dma_addr;
-    u32 hdr[PCIE_VDM_HDR_SIZE_DW];
-    u32 size;
+	dma_addr_t payload_dma_addr;
+	u32 hdr[PCIE_VDM_HDR_SIZE_DW];
+	u32 size;
 };
 
 struct mctp_pcie_rx_packet {
-    struct list_head head;
-    u32 hdr[PCIE_VDM_HDR_SIZE_DW];
-    u32 payload[PCIE_VDM_DATA_SIZE_DW];
+	struct list_head head;
+	u32 hdr[PCIE_VDM_HDR_SIZE_DW];
+	u32 payload[PCIE_VDM_DATA_SIZE_DW];
 };
 
 struct ls_pcie_mctp_client {
-    struct list_head head;
-    struct list_head rx_q;
-    struct ls_pcie_mctp *priv;
-  	wait_queue_head_t wait_queue;
-    struct aspeed_mctp_type_handler_ioctl type;
-    bool type_valid;
+	struct list_head head;
+	struct list_head rx_q;
+	struct ls_pcie_mctp *priv;
+	wait_queue_head_t wait_queue;
+	struct aspeed_mctp_type_handler_ioctl type;
+	bool type_valid;
 };
 
 struct ls_pcie_mctp {
-    struct device *dev;
-    struct ls_pcie *pcie;
-    struct dma_chan *dma_write_chan;
-    struct task_struct *tx_thread;
-    void *rx_circular_buffer;
-    phys_addr_t rx_dma_handle;
+	struct device *dev;
+	struct regmap *syscon_rx;
+	struct regmap *syscon_bdf;
+	struct pcie_atu_info msgd_inbound;
+	struct pcie_atu_info msgd_outbound;
+	u64 msgd_tx_addr;
+	struct dma_chan *dma_write_chan;
+	struct task_struct *tx_thread;
+	void *rx_circular_buffer;
+	dma_addr_t rx_dma_handle;
 	struct ls_pcie_mctp_client *default_client;
 	wait_queue_head_t tx_thread_wait_queue;
 	struct miscdevice mctp_miscdev;
-    struct completion tx_completion;
+	struct completion tx_completion;
 	struct list_head clients;
-    struct list_head tx_q;
-    struct list_head rx_packet_free_list;
+	struct list_head tx_q;
+	struct list_head rx_packet_free_list;
 	spinlock_t clients_lock;
-    u32 bdf_reg_offset;
-    u32 tx_reg_offset;
-    u32 rx_buffer_size;
-    u32 rx_reg_offset;
-    u16 rx_ring_count;
-    u16 rx_idx;
-    u8 own_eid;
-    u8 outbound_atu_idx;
+	u32 bdf_reg_offset;
+	u32 rx_buffer_size;
+	u32 rx_reg_offset;
+	u16 rx_ring_count;
+	u16 rx_idx;
+	u8 own_eid;
 };
 
 static int ls_pcie_mctp_open(struct inode *inode, struct file *file)
@@ -205,8 +215,7 @@ static ssize_t ls_pcie_mctp_write(struct file *file, const char __user *buf,
 {   
     struct ls_pcie_mctp_client *client = file->private_data;
     struct ls_pcie_mctp *priv = client->priv;
-    struct ls_pcie *pcie = priv->pcie;
-    struct device *pcie_dev = pcie->pci.dev;
+    struct device *pcie_dev = priv->dev;
 	struct mctp_pcie_tx_packet *tx_packet;
 	unsigned long flags;
     int ret;
@@ -258,11 +267,10 @@ static int ls_mctp_filter_eid(struct ls_pcie_mctp *priv, void __user *userbuf)
 
 static u16 _get_bdf(struct ls_pcie_mctp *priv)
 {
-    struct ls_pcie *pcie = priv->pcie;
     u32 val[2];
-    int err = regmap_read(pcie->pipesys_cfg,priv->bdf_reg_offset,&val[0]);
+    int err = regmap_read(priv->syscon_bdf, priv->bdf_reg_offset, &val[0]);
     BUG_ON(err);
-    err = regmap_read(pcie->pipesys_cfg,priv->bdf_reg_offset + 8,&val[1]);
+    err = regmap_read(priv->syscon_bdf, priv->bdf_reg_offset + 8, &val[1]);
     BUG_ON(err);
     return ((val[0] & 0xff)<<8)|((val[1] & 0x1f)<<3);
 }
@@ -463,14 +471,13 @@ static __poll_t ls_pcie_mctp_poll(struct file *file,struct poll_table_struct *pt
 static void ls_pcie_mctp_remove(struct platform_device *pdev)
 {
     struct ls_pcie_mctp *priv = platform_get_drvdata(pdev);
-    struct ls_pcie *pcie = priv->pcie;
-    regmap_write(pcie->pipesys_cfg, priv->rx_reg_offset + MCTP_RX_FIFO_INT_OFFSET, 0);
+    regmap_write(priv->syscon_rx, priv->rx_reg_offset + MCTP_RX_FIFO_INT_OFFSET, 0);
     kthread_stop(priv->tx_thread);
     misc_deregister(&priv->mctp_miscdev);
-    ls_pcie_dma_release_chan(priv->dma_write_chan);
-    ls_pcie_clear_outbound_atu(priv->pcie, msgd_tx_addr);
-    ls_pcie_clear_msgd_inbound_atu(priv->pcie);
-    dma_unmap_single(pcie->pci.dev, priv->rx_dma_handle, priv->rx_buffer_size, DMA_FROM_DEVICE);
+    linkedsemi_pcie_dma_release_chan(priv->dma_write_chan);
+    linkedsemi_pcie_atu_disable(&priv->msgd_outbound);
+    linkedsemi_pcie_atu_disable(&priv->msgd_inbound);
+    dma_unmap_single(priv->dev, priv->rx_dma_handle, priv->rx_buffer_size, DMA_FROM_DEVICE);
 }
 
 static const struct file_operations ls_pcie_mctp_fops = {
@@ -540,8 +547,7 @@ static int ls_mctp_queue_ctrl_response(struct ls_pcie_mctp *priv,
                                        struct mctp_pcie_rx_packet *rx_pkt,
                                        u16 rx_data_len)
 {
-    struct ls_pcie *pcie = priv->pcie;
-    struct device *pcie_dev = pcie->pci.dev;
+    struct device *pcie_dev = priv->dev;
     struct mctp_pcie_tx_packet *tx_pkt;
     unsigned long flags;
     u8 *req_hdr;
@@ -649,13 +655,12 @@ static int ls_mctp_queue_ctrl_response(struct ls_pcie_mctp *priv,
 static irqreturn_t ls_pcie_mctp_irq(int irq, void *arg)
 {
     struct ls_pcie_mctp *priv = arg;
-    struct ls_pcie *pcie = priv->pcie;
     u32 int_reg;
     unsigned long flags;
     irqreturn_t ret = IRQ_NONE;
     while(1)
     {
-        int err = regmap_read(pcie->pipesys_cfg,priv->rx_reg_offset+MCTP_RX_FIFO_INT_OFFSET,&int_reg);
+        int err = regmap_read(priv->syscon_rx, priv->rx_reg_offset + MCTP_RX_FIFO_INT_OFFSET, &int_reg);
         BUG_ON(err);
         if((int_reg & MCTP_RX_FIFO_INT_STT_MASK) == 0)
         {
@@ -670,21 +675,21 @@ static irqreturn_t ls_pcie_mctp_irq(int irq, void *arg)
                 u16 length;
                 struct mctp_pcie_rx_packet *rx_pkt = list_first_entry(&priv->rx_packet_free_list, struct mctp_pcie_rx_packet, head);
                 BUG_ON(!rx_pkt);
-                err = regmap_read(pcie->pipesys_cfg, priv->rx_reg_offset + MCTP_RX_FIFO_DATA0_OFFSET, &rx_pkt->hdr[0]);
+                err = regmap_read(priv->syscon_rx, priv->rx_reg_offset + MCTP_RX_FIFO_DATA0_OFFSET, &rx_pkt->hdr[0]);
                 BUG_ON(err);
                 rx_pkt->hdr[0] = be32_to_cpu(rx_pkt->hdr[0]);
                 uint8_t *hdr = (uint8_t *)&rx_pkt->hdr[0];
                 length = MCTP_PAYLOAD_SIZE(hdr) + 8;
-                err = regmap_read(pcie->pipesys_cfg, priv->rx_reg_offset + MCTP_RX_FIFO_DATA1_OFFSET, &rx_pkt->hdr[1]);
+                err = regmap_read(priv->syscon_rx, priv->rx_reg_offset + MCTP_RX_FIFO_DATA1_OFFSET, &rx_pkt->hdr[1]);
                 BUG_ON(err);
                 rx_pkt->hdr[1] = be32_to_cpu(rx_pkt->hdr[1]);
-                err = regmap_write(pcie->pipesys_cfg, priv->rx_reg_offset + MCTP_RX_FIFO_CTRL_OFFSET, MCTP_RX_FIFO_POP_BIT);
+                err = regmap_write(priv->syscon_rx, priv->rx_reg_offset + MCTP_RX_FIFO_CTRL_OFFSET, MCTP_RX_FIFO_POP_BIT);
                 BUG_ON(err);
-                dma_sync_single_for_cpu(pcie->pci.dev, priv->rx_dma_handle + priv->rx_idx*CBUF_INCR_SIZE(RX_CBUF_INCR),
+                dma_sync_single_for_cpu(priv->dev, priv->rx_dma_handle + priv->rx_idx*CBUF_INCR_SIZE(RX_CBUF_INCR),
                         CBUF_INCR_SIZE(RX_CBUF_INCR), DMA_FROM_DEVICE);
                 // TODO: check mtu
                 memcpy(&rx_pkt->hdr[2], priv->rx_circular_buffer + priv->rx_idx*CBUF_INCR_SIZE(RX_CBUF_INCR), length);
-                dma_sync_single_for_device(pcie->pci.dev, priv->rx_dma_handle + priv->rx_idx*CBUF_INCR_SIZE(RX_CBUF_INCR),
+                dma_sync_single_for_device(priv->dev, priv->rx_dma_handle + priv->rx_idx*CBUF_INCR_SIZE(RX_CBUF_INCR),
                         CBUF_INCR_SIZE(RX_CBUF_INCR), DMA_FROM_DEVICE);
                 priv->rx_idx = (priv->rx_idx + 1) % priv->rx_ring_count;
                 struct ls_pcie_mctp_client *client;
@@ -709,9 +714,6 @@ static irqreturn_t ls_pcie_mctp_irq(int irq, void *arg)
     return ret;
 }
 
-void dw_pcie_outbound_atu_type_set(struct dw_pcie *pci, int index, int type);
-void dw_pcie_outbound_atu_target_set(struct dw_pcie *pci, int index, u32 lower_target, u32 upper_target);
-void dw_pcie_outbound_atu_tag_set(struct dw_pcie *pci, int index, u32 tag);
 static void mctp_pkt_tx(struct ls_pcie_mctp *priv, struct mctp_pcie_tx_packet *tx_pkt)
 {
 #if 0
@@ -722,14 +724,21 @@ static void mctp_pkt_tx(struct ls_pcie_mctp *priv, struct mctp_pcie_tx_packet *t
         tx_pkt->payload->payload[i] = 0x10000000 + i;
     }
 #endif
-    uint8_t type = PCIE_ATU_TYPE_MSG | (tx_pkt->hdr[0] & MCTP_RX_DATA0_ROUTE_TYPE_MASK);
-    dw_pcie_outbound_atu_type_set(&priv->pcie->pci, priv->outbound_atu_idx, type); //set message routing subfield
-    dw_pcie_outbound_atu_target_set(&priv->pcie->pci, priv->outbound_atu_idx, cpu_to_be32(tx_pkt->hdr[3]), cpu_to_be32(tx_pkt->hdr[2]));
-    dw_pcie_outbound_atu_tag_set(&priv->pcie->pci, priv->outbound_atu_idx, ((uint8_t *)tx_pkt->hdr)[6]);
-    // regmap_write(priv->pcie->pipesys_cfg, priv->tx_reg_offset + 4, tx_pkt->hdr[2]);
-    // regmap_write(priv->pcie->pipesys_cfg, priv->tx_reg_offset, tx_pkt->hdr[3]);
-    ls_pcie_dma_read_write(priv->dma_write_chan, msgd_tx_addr, tx_pkt->payload_dma_addr, 
-        tx_pkt->size, NULL, NULL, &priv->tx_completion, false);
+    u32 type = PCIE_ATU_TYPE_MSG |
+               (tx_pkt->hdr[0] & MCTP_RX_DATA0_ROUTE_TYPE_MASK);
+    u64 target_addr = ((u64)cpu_to_be32(tx_pkt->hdr[2]) << 32) |
+                      cpu_to_be32(tx_pkt->hdr[3]);
+    int ret;
+
+    ret = linkedsemi_pcie_atu_update_outbound_msg(&priv->msgd_outbound,
+                                                  type, target_addr,
+                                                  ((u8 *)tx_pkt->hdr)[6]);
+    if (ret)
+        dev_err(priv->dev, "Failed to update MSGD outbound ATU: %d\n", ret);
+
+    linkedsemi_pcie_dma_transfer(priv->dma_write_chan, priv->msgd_tx_addr,
+                                 tx_pkt->payload_dma_addr, tx_pkt->size,
+                                 NULL, NULL, &priv->tx_completion);
 }
 
 static inline bool tx_trigger_condition(struct ls_pcie_mctp *priv)
@@ -740,10 +749,8 @@ static inline bool tx_trigger_condition(struct ls_pcie_mctp *priv)
 static int tx_thread_func(void *param)
 {
     struct ls_pcie_mctp *priv = (struct ls_pcie_mctp *)param;
-    struct ls_pcie *pcie = priv->pcie;
-    struct device *pcie_dev = pcie->pci.dev;
+    struct device *pcie_dev = priv->dev;
     unsigned long flags;
-    init_waitqueue_head(&priv->tx_thread_wait_queue);
     dev_info(priv->dev, "MCTP TX thread started\n");
     while(!kthread_should_stop()){
         wait_event_interruptible(priv->tx_thread_wait_queue, tx_trigger_condition(priv));
@@ -763,157 +770,183 @@ static int tx_thread_func(void *param)
 
 static int ls_pcie_mctp_probe(struct platform_device *pdev)
 {
-	struct ls_pcie_mctp *priv;
-    struct resource *rx_res;
-    struct resource *tx_res;
-    struct resource *bdf_res;
-	int ret,irq;
-	struct device_node *parent = of_get_parent(pdev->dev.of_node);
-    if (!parent) {
-        dev_err(&pdev->dev, "Failed to get parent device node\n");
-        return -ENODEV;
-    }
-    struct platform_device *parent_pdev = of_find_device_by_node(parent);
-    if (!parent_pdev) {
-        dev_err(&pdev->dev, "Failed to get parent platform device\n");
-        return -ENODEV;
-    }
-    struct ls_pcie *pcie = platform_get_drvdata(parent_pdev);
-    if (!pcie) {
-        dev_err(&pdev->dev, "ls pcie not inited\n");
-        return -EPROBE_DEFER;
-    }    
-	priv = devm_kzalloc(&pdev->dev, sizeof(*priv), GFP_KERNEL);
-	if (!priv) {
-        dev_err(&pdev->dev, "Failed to allocate memory for ls_pcie_mctp\n");
-		return -ENOMEM;
-	}
-	
-	rx_res = platform_get_resource_byname(pdev, IORESOURCE_MEM, "rx");
-    if (!rx_res) {
-        dev_err(&pdev->dev, "Failed to get rx memory resource\n");
-        return -ENODEV;
-    }
+    struct device *dev = &pdev->dev;
+    struct ls_pcie_mctp *priv;
+    struct mctp_pcie_rx_packet *rx_pkt;
+    unsigned int offset;
+    u64 limit_addr;
+    int ret, irq, order;
 
-    tx_res = platform_get_resource_byname(pdev, IORESOURCE_MEM, "tx");
-    if (!tx_res) {
-        dev_err(&pdev->dev, "Failed to get tx memory resource\n");
-        return -ENODEV;
-    }
+    priv = devm_kzalloc(dev, sizeof(*priv), GFP_KERNEL);
+    if (!priv)
+        return -ENOMEM;
 
-    bdf_res = platform_get_resource_byname(pdev, IORESOURCE_MEM, "bdf");
-    if (!bdf_res) {
-        dev_err(&pdev->dev, "Failed to get BDF resource\n");
-        return -ENODEV;
-    }
-    priv->bdf_reg_offset = bdf_res->start;
-	irq = platform_get_irq(pdev, 0);
-    if(irq<0) {
-		dev_err(&pdev->dev, "cannot get irq\n");
+    ret = dma_set_mask_and_coherent(dev, DMA_BIT_MASK(64));
+    if (ret)
+        return dev_err_probe(dev, ret, "Failed to set DMA mask\n");
+
+    priv->syscon_rx = syscon_regmap_lookup_by_phandle_args(dev->of_node,
+                                                          "syscon-rx", 1,
+                                                          &offset);
+    if (IS_ERR(priv->syscon_rx))
+        return dev_err_probe(dev, PTR_ERR(priv->syscon_rx),
+                             "Failed to get syscon-rx\n");
+    priv->rx_reg_offset = offset;
+
+    priv->syscon_bdf = syscon_regmap_lookup_by_phandle_args(dev->of_node,
+                                                           "syscon-bdf", 1,
+                                                           &offset);
+    if (IS_ERR(priv->syscon_bdf))
+        return dev_err_probe(dev, PTR_ERR(priv->syscon_bdf),
+                             "Failed to get syscon-bdf\n");
+    priv->bdf_reg_offset = offset;
+
+    ret = linkedsemi_pcie_atu_info_init(dev, &priv->msgd_inbound,
+                                        "msgd-inbound");
+    if (ret)
+        return ret;
+
+    ret = linkedsemi_pcie_atu_info_init(dev, &priv->msgd_outbound,
+                                        "msgd-outbound");
+    if (ret)
+        return ret;
+
+    ret = device_property_read_u64(dev, "msgd-tx-addr", &priv->msgd_tx_addr);
+    if (ret)
+        return dev_err_probe(dev, ret, "Failed to read msgd-tx-addr\n");
+
+    irq = platform_get_irq(pdev, 0);
+    if (irq < 0) {
+        dev_err(dev, "cannot get irq\n");
         return irq;
     }
-    ret = devm_request_irq(&pdev->dev, irq, ls_pcie_mctp_irq, IRQF_SHARED,
-				dev_name(&pdev->dev), priv);
-    if(ret<0) {
-		dev_err(&pdev->dev, "cannot request irq\n");
-        return ret;
-    }
 
-    priv->pcie = pcie;
-    priv->dev = &pdev->dev;
-    priv->rx_reg_offset = rx_res->start;
-    priv->tx_reg_offset = tx_res->start;
+    priv->dev = dev;
     platform_set_drvdata(pdev, priv);
 
-    priv->rx_buffer_size = pcie->pci.region_align;
-    int order = get_order(priv->rx_buffer_size);
-    priv->rx_circular_buffer = (void *)devm_get_free_pages(&pdev->dev, GFP_KERNEL,order);
+    priv->rx_buffer_size = LS_PCIE_MCTP_ATU_REGION_SIZE;
+    order = get_order(priv->rx_buffer_size);
+    priv->rx_circular_buffer = (void *)devm_get_free_pages(dev, GFP_KERNEL,
+                                                           order);
     if (!priv->rx_circular_buffer) {
-        dev_err(&pdev->dev, "Failed to remap MCTP RX buffer\n");
+        dev_err(dev, "Failed to remap MCTP RX buffer\n");
         return -ENOMEM;
     }
 
-    priv->rx_idx = 0; 
+    priv->rx_idx = 0;
     priv->rx_ring_count = priv->rx_buffer_size / CBUF_INCR_SIZE(RX_CBUF_INCR);
 
-    struct mctp_pcie_rx_packet *rx_pkt = devm_kzalloc(&pdev->dev, priv->rx_ring_count*sizeof(*rx_pkt), GFP_KERNEL);
+    rx_pkt = devm_kzalloc(dev, priv->rx_ring_count * sizeof(*rx_pkt),
+                          GFP_KERNEL);
     if (!rx_pkt) {
-        dev_err(&pdev->dev, "Failed to allocate rx packet buffer\n");
+        dev_err(dev, "Failed to allocate rx packet buffer\n");
         return -ENOMEM;
     }
     INIT_LIST_HEAD(&priv->rx_packet_free_list);
-    for (int i = 0; i < priv->rx_ring_count; i++) {
+    for (int i = 0; i < priv->rx_ring_count; i++)
         list_add_tail(&rx_pkt[i].head, &priv->rx_packet_free_list);
-    }
 
-    priv->rx_dma_handle = dma_map_single(pcie->pci.dev,priv->rx_circular_buffer,priv->rx_buffer_size,DMA_FROM_DEVICE);
-    if(dma_mapping_error(pcie->pci.dev, priv->rx_dma_handle)) {
-        dev_err(&pdev->dev, "Failed to map MCTP RX buffer DMA\n");
+    priv->rx_dma_handle = dma_map_single(dev, priv->rx_circular_buffer,
+                                         priv->rx_buffer_size, DMA_FROM_DEVICE);
+    if (dma_mapping_error(dev, priv->rx_dma_handle)) {
+        dev_err(dev, "Failed to map MCTP RX buffer DMA\n");
         return -ENOMEM;
     }
 
-    ret = ls_pcie_set_msgd_inbound_atu(pcie,RX_CBUF_INCR,priv->rx_buffer_size,priv->rx_dma_handle);
+    limit_addr = ((u64)priv->rx_dma_handle + priv->rx_buffer_size - 1) &
+                 ~0xfULL;
+    limit_addr |= RX_CBUF_INCR;
+    ret = linkedsemi_pcie_atu_config_inbound(&priv->msgd_inbound,
+                                             PCIE_ATU_TYPE_MSG,
+                                             PCIE_IN_ATU_FUZZY_TYPE_MATCH_EN |
+                                             PCIE_IN_ATU_SINGLE_ADDR_LOC_TRANS_EN |
+                                             PCIE_IN_ATU_MSG_TYPE_MATCH_EN,
+                                             priv->rx_dma_handle, 0,
+                                             limit_addr);
     if (ret) {
-        dev_err(&pdev->dev, "Failed to set MSGD inbound ATU\n");
+        dev_err(dev, "Failed to set MSGD inbound ATU\n");
         goto dma_ummap;
     }
 
-    struct dw_pcie_ob_atu_cfg atu = {
-        .type = PCIE_ATU_TYPE_MSG,
-        .code = 0x7f, // Use 0x7f as the message code for MSGD
-        .parent_bus_addr = msgd_tx_addr,
-        .size = pcie->pci.region_align, // Use region_align as the size for the MSGD ATU
-    };
-
-    ret = ls_pcie_set_outbound_atu(pcie, &atu);
-    if (ret<0) {
-        dev_err(&pdev->dev, "Failed to set MSGD outbound ATU\n");
+    ret = linkedsemi_pcie_atu_config_outbound(&priv->msgd_outbound, 0,
+                                              PCIE_ATU_TYPE_MSG,
+                                              LS_PCIE_MCTP_MSG_CODE,
+                                              priv->msgd_tx_addr, 0,
+                                              priv->rx_buffer_size);
+    if (ret) {
+        dev_err(dev, "Failed to set MSGD outbound ATU\n");
         goto clear_ib_atu;
     }
-    priv->outbound_atu_idx = ret;
-    priv->dma_write_chan = ls_pcie_request_dma_chan(pcie, true);
-    if (!priv->dma_write_chan) {
-        dev_err(&pdev->dev, "Failed to request DMA write channel\n");
-        ret = -ENODEV;
+
+    priv->dma_write_chan = linkedsemi_pcie_dma_request_chan(dev, true);
+    if (IS_ERR(priv->dma_write_chan)) {
+        ret = PTR_ERR(priv->dma_write_chan);
+        dev_err(dev, "Failed to request DMA write channel\n");
         goto clear_ob_atu;
     }
 
-	priv->mctp_miscdev.parent = priv->dev;
-	priv->mctp_miscdev.minor = MISC_DYNAMIC_MINOR;
-	priv->mctp_miscdev.name = kasprintf(GFP_KERNEL, "linkedsemi-mctp@%llx", rx_res->start);
-	priv->mctp_miscdev.fops = &ls_pcie_mctp_fops;
-	ret = misc_register(&priv->mctp_miscdev);
-	if (ret) {
-		dev_err(&pdev->dev, "Failed to register miscdev\n");
-		goto release_dma_chan;
-	}
+    priv->mctp_miscdev.parent = priv->dev;
+    priv->mctp_miscdev.minor = MISC_DYNAMIC_MINOR;
+    priv->mctp_miscdev.name = devm_kasprintf(dev, GFP_KERNEL,
+                                             "linkedsemi-mctp@%x",
+                                             priv->rx_reg_offset);
+    if (!priv->mctp_miscdev.name) {
+        ret = -ENOMEM;
+        goto release_dma_chan;
+    }
+    priv->mctp_miscdev.fops = &ls_pcie_mctp_fops;
+    ret = misc_register(&priv->mctp_miscdev);
+    if (ret) {
+        dev_err(dev, "Failed to register miscdev\n");
+        goto release_dma_chan;
+    }
 
-	INIT_LIST_HEAD(&priv->clients);
+    INIT_LIST_HEAD(&priv->clients);
     INIT_LIST_HEAD(&priv->tx_q);
     spin_lock_init(&priv->clients_lock);
+    init_waitqueue_head(&priv->tx_thread_wait_queue);
 
-    regmap_write(pcie->pipesys_cfg, priv->rx_reg_offset + MCTP_RX_ATU_MATCH_MASK_OFFSET, 0xffffffff);
-    regmap_write(pcie->pipesys_cfg, priv->rx_reg_offset + MCTP_RX_FIFO_CTRL_OFFSET, MCTP_RX_FIFO_WCLR_BIT | MCTP_RX_FIFO_RCLR_BIT);
-    regmap_write(pcie->pipesys_cfg, priv->rx_reg_offset + MCTP_RX_FIFO_WARN_LEVEL_OFFSET, 0x1);
-    regmap_write(pcie->pipesys_cfg, priv->rx_reg_offset + MCTP_RX_FIFO_INT_OFFSET, MCTP_RX_FIFO_WARN_LEVEL_INT_MASK);
-    priv->tx_thread = kthread_run(tx_thread_func, priv, "ls_pcie_mctp_tx_thread@%llx", rx_res->start);
+    ret = devm_request_irq(dev, irq, ls_pcie_mctp_irq, IRQF_SHARED,
+                           dev_name(dev), priv);
+    if (ret) {
+        dev_err(dev, "cannot request irq\n");
+        goto unregister_miscdev;
+    }
+
+    regmap_write(priv->syscon_rx,
+                 priv->rx_reg_offset + MCTP_RX_ATU_MATCH_MASK_OFFSET,
+                 0xffffffff);
+    regmap_write(priv->syscon_rx,
+                 priv->rx_reg_offset + MCTP_RX_FIFO_CTRL_OFFSET,
+                 MCTP_RX_FIFO_WCLR_BIT | MCTP_RX_FIFO_RCLR_BIT);
+    regmap_write(priv->syscon_rx,
+                 priv->rx_reg_offset + MCTP_RX_FIFO_WARN_LEVEL_OFFSET, 0x1);
+    regmap_write(priv->syscon_rx,
+                 priv->rx_reg_offset + MCTP_RX_FIFO_INT_OFFSET,
+                 MCTP_RX_FIFO_WARN_LEVEL_INT_MASK);
+
+    priv->tx_thread = kthread_run(tx_thread_func, priv,
+                                  "ls_pcie_mctp_tx_thread@%x",
+                                  priv->rx_reg_offset);
     if (IS_ERR(priv->tx_thread)) {
-        dev_err(&pdev->dev, "Failed to create tx thread\n");
+        dev_err(dev, "Failed to create tx thread\n");
         ret = PTR_ERR(priv->tx_thread);
         goto unregister_miscdev;
     }
+
     return 0;
 
 unregister_miscdev:
     misc_deregister(&priv->mctp_miscdev);
 release_dma_chan:
-    ls_pcie_dma_release_chan(priv->dma_write_chan);
+    linkedsemi_pcie_dma_release_chan(priv->dma_write_chan);
 clear_ob_atu:
-    ls_pcie_clear_outbound_atu(pcie, msgd_tx_addr);
+    linkedsemi_pcie_atu_disable(&priv->msgd_outbound);
 clear_ib_atu:
-    ls_pcie_clear_msgd_inbound_atu(pcie);
+    linkedsemi_pcie_atu_disable(&priv->msgd_inbound);
 dma_ummap:
-    dma_unmap_single(pcie->pci.dev, priv->rx_dma_handle, priv->rx_buffer_size, DMA_FROM_DEVICE);
+    dma_unmap_single(dev, priv->rx_dma_handle, priv->rx_buffer_size,
+                     DMA_FROM_DEVICE);
     return ret;
 }
 

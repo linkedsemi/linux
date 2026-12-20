@@ -21,6 +21,12 @@ struct pcie_msi_info {
 	u32 msi_addr_phys;
 };
 
+struct pcie_atu_info {
+	struct regmap *syscon_atu;
+	u8 atu_idx;
+	bool inbound;
+};
+
 /*
  * The consumer device tree node must reference one of the PCIe DMA
  * controllers (pcie0_dma or pcie1_dma) through the standard dmas and
@@ -54,8 +60,48 @@ struct pcie_msi_info {
  *
  * linkedsemi_pcie_msi_clean_up() unmaps the MSI address and clears the
  * cached physical and virtual addresses.
+ *
+ * ATU info is described by a syscon phandle followed by the ATU index
+ * and the inbound flag:
+ *
+ *   <propname> = <&pcie0_atu 16 1>;
+ *
+ * Use &pcie1_atu for the second PCIe controller. Linux only uses the
+ * last 16 ATUs (indices 16-31) by default.
+ *
+ * linkedsemi_pcie_atu_info_init() parses the named property into
+ * syscon_atu, atu_idx and inbound.
+ *
+ * linkedsemi_pcie_atu_config_inbound() programs the inbound ATU region
+ * referenced by info with the given ctrl1/ctrl2, target, base and limit
+ * addresses, and enables it.
+ *
+ * linkedsemi_pcie_atu_config_outbound() programs the outbound ATU region
+ * referenced by info for the given function, type, message code, local
+ * address, PCIe address and size, and enables it.
+ *
+ * linkedsemi_pcie_atu_update_outbound_msg() updates the message type,
+ * target address and tag substitution fields of an outbound ATU region
+ * without reprogramming the whole window.
+ *
+ * linkedsemi_pcie_atu_disable() disables the ATU region referenced by
+ * info.
  */
 
+int linkedsemi_pcie_atu_info_init(struct device *dev,
+				  struct pcie_atu_info *info,
+				  const char *propname);
+int linkedsemi_pcie_atu_config_inbound(struct pcie_atu_info *info,
+				       u32 ctrl1, u32 ctrl2,
+				       u64 target_addr, u64 base_addr,
+				       u64 limit_addr);
+int linkedsemi_pcie_atu_config_outbound(struct pcie_atu_info *info,
+					u8 function, u32 type, u8 code,
+					u64 local_addr, u64 pcie_addr,
+					u64 size);
+int linkedsemi_pcie_atu_update_outbound_msg(struct pcie_atu_info *info,
+					    u32 type, u64 target_addr, u8 tag);
+int linkedsemi_pcie_atu_disable(struct pcie_atu_info *info);
 int linkedsemi_pcie_msi_info_init(struct device *dev,
 				  struct pcie_msi_info *info);
 int linkedsemi_pcie_msi_raise_irq(struct pcie_msi_info *info);
