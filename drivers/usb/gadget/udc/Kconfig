@@ -423,7 +423,7 @@ source "drivers/usb/gadget/udc/cdns2/Kconfig"
 
 config USB_LINKEDSEMI_PCIE_VUSB
 	tristate "Linkedsemi PCIe virtual USB device backend"
-	depends on PCIE_DW_LINKEDSEMI
+	depends on PCIE_HELPER_LINKEDSEMI
 	help
 	  Virtual xHCI controller emulation over a Linkedsemi PCIe
 	  endpoint. It is used as the backend for the virtual USB hub

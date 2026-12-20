@@ -1,7 +1,9 @@
 #include <linux/module.h>
 #include <linux/kernel.h>
 #include <linux/platform_device.h>
+#include <linux/of.h>
 #include <linux/of_platform.h>
+#include <linux/dma-mapping.h>
 #include <linux/interrupt.h>
 #include <linux/kfifo.h>
 #include <linux/mutex.h>
@@ -10,7 +12,7 @@
 #include <linux/kthread.h>
 #include <linux/wait.h>
 #include "linkedsemi-pcie-vusb.h"
-#include "pcie-linkedsemi.h"
+#include "linkedsemi-pcie-helper.h"
 #include "trace.h"
 
 #define LS_PCEI_VUSB_CTRL_OFFSET           (0x200) // PCIe vusb control reg
@@ -554,8 +556,8 @@ struct ls_pcie_vusb_ops_work
 struct ls_pcie_vusb
 {
     struct platform_device *pdev;
-    struct ls_pcie *pcie;
-    struct pci_epf *epf;
+    struct device *dev;
+    struct pcie_msi_info msi_info;
     void __iomem *base;
     int irq;
     struct list_head reg_list;
@@ -688,7 +690,7 @@ int ls_pcie_vusb_add_dev(struct ls_pcie_vusb_dev *dev, struct ls_pcie_vusb_ops *
             vusb->port[i].vdev = dev;
             dev->ops = ops;
             dev->port_idx = i;
-            dev->dma_dev = vusb->pcie->pci.dev;
+            dev->dma_dev = vusb->dev;
             spin_unlock(&vusb->port[i].lock);
             return 0;
         }
@@ -797,7 +799,11 @@ EXPORT_SYMBOL(ls_pcie_vusb_req_submit);
 
 static void ls_pcie_vusb_raise_irq(struct ls_pcie_vusb *vusb)
 {
-    pci_epc_raise_irq(vusb->epf->epc, vusb->epf->func_no, vusb->epf->vfunc_no, PCI_IRQ_MSI, 1);
+    int ret;
+
+    ret = linkedsemi_pcie_msi_raise_irq(&vusb->msi_info);
+    if (ret)
+        dev_err(vusb->dev, "Failed to raise MSI IRQ: %d\n", ret);
 }
 
 static inline int ls_pcie_vusb_write_remote_mem(struct ls_pcie_vusb *vusb, phys_addr_t remote, phys_addr_t data, size_t len);
@@ -853,7 +859,7 @@ static inline int ls_pcie_vusb_read_remote_mem(struct ls_pcie_vusb *vusb, phys_a
         return 0;
     }
 
-    return ls_pcie_dma_read_write(vusb->dma_chan.read, data, remote, len, NULL, NULL, &vusb->dma_chan.read_comp, true);
+    return linkedsemi_pcie_dma_transfer(vusb->dma_chan.read, data, remote, len, NULL, NULL, &vusb->dma_chan.read_comp);
 }
 
 static inline int ls_pcie_vusb_write_remote_mem(struct ls_pcie_vusb *vusb, phys_addr_t remote, phys_addr_t data, size_t len)
@@ -864,7 +870,7 @@ static inline int ls_pcie_vusb_write_remote_mem(struct ls_pcie_vusb *vusb, phys_
         return 0;
     }
 
-    return ls_pcie_dma_read_write(vusb->dma_chan.write, remote, data, len, NULL, NULL, &vusb->dma_chan.write_comp, false);
+    return linkedsemi_pcie_dma_transfer(vusb->dma_chan.write, remote, data, len, NULL, NULL, &vusb->dma_chan.write_comp);
 }
 
 static void ls_pcie_vusb_halt_ep_and_sync_ctx(struct ls_pcie_vusb_slot *slot, uint8_t ep_index, 
@@ -1878,13 +1884,13 @@ static int disable_slot_handler(struct ls_pcie_vusb *vusb, struct xhci_trb *trb)
     vusb->dcbaa->dev_ctx_ptrs[slot_id] = 0;
 
     if (slot->input.ctx) {
-        dma_free_coherent(vusb->pcie->pci.dev, sizeof(struct xhci_input_ctx),
+        dma_free_coherent(vusb->dev, sizeof(struct xhci_input_ctx),
                           slot->input.ctx, slot->input.dma);
         slot->input.ctx = NULL;
     }
 
     if (slot->dev.ctx) {
-        dma_free_coherent(vusb->pcie->pci.dev, sizeof(struct xhci_device_ctx),
+        dma_free_coherent(vusb->dev, sizeof(struct xhci_device_ctx),
                           slot->dev.ctx, slot->dev.dma);
         slot->dev.ctx = NULL;
     }
@@ -1982,7 +1988,7 @@ static int addr_dev_handler(struct ls_pcie_vusb *vusb, struct xhci_trb *trb)
     }
 
     if (!slot->input.ctx) {
-        slot->input.ctx = dma_alloc_coherent(vusb->pcie->pci.dev,
+        slot->input.ctx = dma_alloc_coherent(vusb->dev,
                                              sizeof(struct xhci_input_ctx),
                                              &slot->input.dma, GFP_KERNEL);
         if (!slot->input.ctx) {
@@ -1992,7 +1998,7 @@ static int addr_dev_handler(struct ls_pcie_vusb *vusb, struct xhci_trb *trb)
     }
 
     if (!slot->dev.ctx) {
-        slot->dev.ctx = dma_alloc_coherent(vusb->pcie->pci.dev,
+        slot->dev.ctx = dma_alloc_coherent(vusb->dev,
                                            sizeof(struct xhci_device_ctx),
                                            &slot->dev.dma, GFP_KERNEL);
         if (!slot->dev.ctx) {
@@ -3271,21 +3277,6 @@ static int ls_pcie_vusb_dev_detach(struct ls_pcie_vusb *vusb, uint8_t port)
     return 0;
 }
 
-static struct pci_epf *find_epf_by_name(struct pci_epc *epc, const char *name)
-{
-    struct pci_epf *epf;
-
-    mutex_lock(&epc->list_lock);
-    list_for_each_entry(epf, &epc->pci_epf, list) {
-        if (strcmp(epf->name, name) == 0) {
-            mutex_unlock(&epc->list_lock);
-            return epf;
-        }
-    }
-    mutex_unlock(&epc->list_lock);
-    return NULL;
-}
-
 static irqreturn_t ls_pcie_vusb_irq(int irq, void *arg)
 {
     struct ls_pcie_vusb *vusb = arg;
@@ -3408,52 +3399,62 @@ static int pcie_vusb_init(struct ls_pcie_vusb *vusb)
 
 static int ls_pcie_vusb_probe(struct platform_device *pdev)
 {
-    struct device_node *parent = of_get_parent(pdev->dev.of_node);
+    struct device *dev = &pdev->dev;
     int irq, ret;
     struct ls_pcie_vusb *vusb;
     dma_addr_t dma;
 
-    if (!parent) {
-        dev_err(&pdev->dev, "Failed to get parent device node\n");
-        return -ENODEV;
-    }
-
-    struct platform_device *parent_pdev = of_find_device_by_node(parent);
-    if (!parent_pdev) {
-        dev_err(&pdev->dev, "Failed to get parent platform device\n");
-        return -ENODEV;
-    }
-
-    struct resource *res = platform_get_resource_byname(parent_pdev, IORESOURCE_MEM, "xhci_vhub");
-    if (!res) {
-        dev_err(&pdev->dev, "no resource\n");
-        return -ENODEV;
-    }
-
-    vusb = devm_kzalloc(&pdev->dev, sizeof(*vusb), GFP_KERNEL);
-    if (!vusb) {
-        dev_err(&pdev->dev, "Failed to allocate memory for pcie vusb\n");
+    vusb = devm_kzalloc(dev, sizeof(*vusb), GFP_KERNEL);
+    if (!vusb)
         return -ENOMEM;
+
+    vusb->pdev = pdev;
+    vusb->dev = dev;
+
+    ret = dma_set_mask_and_coherent(dev, DMA_BIT_MASK(64));
+    if (ret)
+        return dev_err_probe(dev, ret, "Failed to set DMA mask\n");
+
+    vusb->base = devm_platform_ioremap_resource(pdev, 0);
+    if (IS_ERR(vusb->base))
+        return dev_err_probe(dev, PTR_ERR(vusb->base),
+                             "Failed to map vusb registers\n");
+
+    ret = linkedsemi_pcie_msi_info_init(dev, &vusb->msi_info);
+    if (ret)
+        return ret;
+
+    vusb->dma_chan.write = linkedsemi_pcie_dma_request_chan(dev, true);
+    if (IS_ERR(vusb->dma_chan.write))
+        return dev_err_probe(dev, PTR_ERR(vusb->dma_chan.write),
+                             "Failed to request DMA write channel\n");
+
+    vusb->dma_chan.read = linkedsemi_pcie_dma_request_chan(dev, false);
+    if (IS_ERR(vusb->dma_chan.read)) {
+        ret = PTR_ERR(vusb->dma_chan.read);
+        dev_err_probe(dev, ret, "Failed to request DMA read channel\n");
+        goto release_dma_write;
     }
 
-    vusb->base = devm_ioremap_resource(&pdev->dev, res);
-    vusb->pcie = platform_get_drvdata(parent_pdev);
-    vusb->pdev = pdev;
-
-    vusb->dma_chan.write = ls_pcie_request_dma_chan(vusb->pcie, true);
-    vusb->dma_chan.read = ls_pcie_request_dma_chan(vusb->pcie, false);
-
-    vusb->epf = find_epf_by_name(vusb->pcie->pci.ep.epc, "xhci_vhub");
-
-    vusb->dcbaa = dma_alloc_coherent(vusb->pcie->pci.dev, sizeof (struct xhci_dev_ctx_array), &dma, GFP_KERNEL);
+    vusb->dcbaa = dma_alloc_coherent(dev, sizeof(struct xhci_dev_ctx_array),
+                                     &dma, GFP_KERNEL);
+    if (!vusb->dcbaa) {
+        ret = -ENOMEM;
+        goto release_dma;
+    }
     vusb->dcbaa->dma = dma;
 
-    vusb->ep_cmd.trb = dma_alloc_coherent(vusb->pcie->pci.dev, sizeof (struct xhci_trb) * 3, &vusb->ep_cmd.trb_dma, GFP_KERNEL);
+    vusb->ep_cmd.trb = dma_alloc_coherent(dev, sizeof(struct xhci_trb) * 3,
+                                          &vusb->ep_cmd.trb_dma, GFP_KERNEL);
+    if (!vusb->ep_cmd.trb) {
+        ret = -ENOMEM;
+        goto free_dcbaa;
+    }
 
-    vusb->crcr.trb = (u8 *)vusb->ep_cmd.trb + sizeof (struct xhci_trb);
-    vusb->crcr.trb_dma = vusb->ep_cmd.trb_dma + sizeof (struct xhci_trb);
-    vusb->event_ring.trb = (u8 *)vusb->ep_cmd.trb + 2 * sizeof (struct xhci_trb);
-    vusb->event_ring.trb_dma = vusb->ep_cmd.trb_dma + 2 * sizeof (struct xhci_trb);
+    vusb->crcr.trb = (u8 *)vusb->ep_cmd.trb + sizeof(struct xhci_trb);
+    vusb->crcr.trb_dma = vusb->ep_cmd.trb_dma + sizeof(struct xhci_trb);
+    vusb->event_ring.trb = (u8 *)vusb->ep_cmd.trb + 2 * sizeof(struct xhci_trb);
+    vusb->event_ring.trb_dma = vusb->ep_cmd.trb_dma + 2 * sizeof(struct xhci_trb);
 
     platform_set_drvdata(pdev, vusb);
 
@@ -3477,14 +3478,16 @@ static int ls_pcie_vusb_probe(struct platform_device *pdev)
 
     vusb->slot_wq = alloc_ordered_workqueue("vusb-slot", WQ_HIGHPRI);
     if (!vusb->slot_wq) {
-        dev_err(&pdev->dev, "alloc workqueue fail\n");
-        return -ENOMEM;
+        dev_err(dev, "alloc workqueue fail\n");
+        ret = -ENOMEM;
+        goto free_mem;
     }
 
     irq = platform_get_irq(pdev, 0);
     if (irq < 0) {
-        dev_err(&pdev->dev, "get irq fail\n");
-        return irq;
+        dev_err(dev, "get irq fail\n");
+        ret = irq;
+        goto destroy_wq;
     }
     vusb->irq = irq;
 
@@ -3493,28 +3496,43 @@ static int ls_pcie_vusb_probe(struct platform_device *pdev)
     vusb->thread = kthread_create(ls_pcie_vusb_thread, vusb, "vusb-service");
     if (IS_ERR(vusb->thread)) {
         ret = PTR_ERR(vusb->thread);
-        dev_err(&pdev->dev, "create vusb irq thread fail\n");
-        return ret;
+        dev_err(dev, "create vusb irq thread fail\n");
+        goto destroy_wq;
     }
     /* top priority among normal tasks so events are handled promptly */
     set_user_nice(vusb->thread, MIN_NICE);
     wake_up_process(vusb->thread);
 
-    ret = devm_request_irq(&pdev->dev, irq, ls_pcie_vusb_irq, 0,
-                           dev_name(&pdev->dev), vusb);
-
+    ret = devm_request_irq(dev, irq, ls_pcie_vusb_irq, 0,
+                           dev_name(dev), vusb);
     if (ret < 0) {
-        dev_err(&pdev->dev, "cannot request irq\n");
-        return ret;
+        dev_err(dev, "cannot request irq\n");
+        goto stop_thread;
     }
 
     ret = of_platform_populate(pdev->dev.of_node, NULL, NULL, &pdev->dev);
     if (ret < 0) {
-        dev_err(&pdev->dev, "of_platform_populate fail\n");
-        return ret;
+        dev_err(dev, "of_platform_populate fail\n");
+        goto stop_thread;
     }
 
     return 0;
+
+stop_thread:
+    kthread_stop(vusb->thread);
+destroy_wq:
+    destroy_workqueue(vusb->slot_wq);
+free_mem:
+    dma_free_coherent(dev, sizeof(struct xhci_trb) * 3, vusb->ep_cmd.trb,
+                      vusb->ep_cmd.trb_dma);
+free_dcbaa:
+    dma_free_coherent(dev, sizeof(*vusb->dcbaa), vusb->dcbaa,
+                      vusb->dcbaa->dma);
+release_dma:
+    linkedsemi_pcie_dma_release_chan(vusb->dma_chan.read);
+release_dma_write:
+    linkedsemi_pcie_dma_release_chan(vusb->dma_chan.write);
+    return ret;
 }
 
 static int pcie_vusb_deinit(struct ls_pcie_vusb *vusb)
@@ -3547,19 +3565,20 @@ static void ls_pcie_vusb_remove(struct platform_device *pdev)
     }
     destroy_workqueue(vusb->slot_wq);
 
-    ls_pcie_dma_release_chan(vusb->dma_chan.read);
-    ls_pcie_dma_release_chan(vusb->dma_chan.write);
+    linkedsemi_pcie_dma_release_chan(vusb->dma_chan.read);
+    linkedsemi_pcie_dma_release_chan(vusb->dma_chan.write);
+    linkedsemi_pcie_msi_clean_up(&vusb->msi_info);
 
-    dma_free_coherent(vusb->pcie->pci.dev, sizeof (*vusb->dcbaa), vusb->dcbaa, vusb->dcbaa->dma);
-    dma_free_coherent(vusb->pcie->pci.dev, sizeof(struct xhci_trb) * 3, vusb->ep_cmd.trb, vusb->ep_cmd.trb_dma);
+    dma_free_coherent(vusb->dev, sizeof (*vusb->dcbaa), vusb->dcbaa, vusb->dcbaa->dma);
+    dma_free_coherent(vusb->dev, sizeof(struct xhci_trb) * 3, vusb->ep_cmd.trb, vusb->ep_cmd.trb_dma);
 
     for (int i = 0; i < ARRAY_SIZE(vusb->slot); i++) {
         if (vusb->slot[i].dev.ctx != NULL) {
-            dma_free_coherent(vusb->pcie->pci.dev, sizeof(struct xhci_device_ctx), vusb->slot[i].dev.ctx, vusb->slot[i].dev.dma);
+            dma_free_coherent(vusb->dev, sizeof(struct xhci_device_ctx), vusb->slot[i].dev.ctx, vusb->slot[i].dev.dma);
             vusb->slot[i].dev.ctx = NULL;
         }
         if (vusb->slot[i].input.ctx != NULL) {
-            dma_free_coherent(vusb->pcie->pci.dev, sizeof (struct xhci_input_ctx), vusb->slot[i].input.ctx, vusb->slot[i].input.dma);
+            dma_free_coherent(vusb->dev, sizeof (struct xhci_input_ctx), vusb->slot[i].input.ctx, vusb->slot[i].input.dma);
             vusb->slot[i].input.ctx = NULL;
         }
     }
