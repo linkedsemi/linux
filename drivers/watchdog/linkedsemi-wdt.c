@@ -62,9 +62,9 @@ static int ls_wdt_start(struct watchdog_device *wdd)
 		return -EOPNOTSUPP;
 	}
 
-	/* Strobe bits latch; only EN/RST_EN mean "already configured". */
+	/* Strobe bits latch; only EN means the counter is actually running. */
 	ctrl = readl(wdt->base + LS_IWDT_CTRL);
-	if (ctrl & (LS_IWDT_CTRL_EN | LS_IWDT_CTRL_RST_EN)) {
+	if (ctrl & LS_IWDT_CTRL_EN) {
 		return -EBUSY;
 	}
 
@@ -117,6 +117,11 @@ static int ls_wdt_set_timeout(struct watchdog_device *wdd, unsigned int timeout_
 
 	wdt->load = ls_wdt_load_from_timeout(wdt, (u32)timeout_ms);
 	writel(wdt->load, wdt->base + LS_IWDT_LOAD);
+	wdd->timeout = timeout_s;
+
+	if (watchdog_active(wdd)) {
+		ls_wdt_ping(wdd);
+	}
 
 	return 0;
 }
@@ -196,7 +201,7 @@ static int ls_wdt_probe(struct platform_device *pdev)
 	}
 
 	ctrl = readl(wdt->base + LS_IWDT_CTRL);
-	if (ctrl & (LS_IWDT_CTRL_EN | LS_IWDT_CTRL_RST_EN)) {
+	if (ctrl & LS_IWDT_CTRL_EN) {
 		u32 load;
 
 		load = readl(wdt->base + LS_IWDT_LOAD);
