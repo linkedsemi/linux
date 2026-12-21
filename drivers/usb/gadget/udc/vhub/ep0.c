@@ -246,6 +246,28 @@ static void ls_vhub_ep0_status(struct ls_vhub *vhub, const union evt_buf *evt)
         /* two stage transfer complete */
         ls_vhub_ep_gadget_giveback(ep0_req, req, 0);
     }
+
+    /*
+     * SET_FEATURE(TEST_MODE) status stage completed: enter the requested
+     * test mode (USB 2.0 spec 9.4.9). Only the hub itself supports test
+     * mode (ep0 without an owning device); devices behind the hub stall
+     * the request. DCTL is controller-global, so the whole upstream link
+     * switches to the test pattern.
+     */
+    if (!ep0_out->dev && vhub->test_mode) {
+        u32 reg;
+
+        vhub->test_mode = false;
+
+        reg = vhub_readl(vhub->regs, DWC3_DCTL);
+        reg &= ~DWC3_DCTL_TSTCTRL_MASK;
+        reg &= ~DWC3_DCTL_ULSTCHNGREQ_MASK;
+        reg |= DWC3_DCTL_TSTCTRL(vhub->test_mode_nr);
+        vhub_writel(vhub->regs, DWC3_DCTL, reg);
+
+        vhub_dbg_vhub(vhub, "enter test mode %u\n", vhub->test_mode_nr);
+    }
+
     /* prepare receive next setup packet */
     ls_vhub_ep0_out_start(ep0_out);
     /* device have a new address, so we clear addr0_dev */

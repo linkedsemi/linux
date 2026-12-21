@@ -211,6 +211,12 @@
 		clock-frequency = <100000000>;
 	};
 
+	jtag_clk: jtag-clk {
+		compatible = "fixed-clock";
+		#clock-cells = <0>;
+		clock-frequency = <400000000>;
+	};
+
 	soc {
 		compatible = "simple-bus";
 		interrupt-parent = <&plic>;
@@ -887,10 +893,48 @@
 			};
 		};
 
-		xhci0: usb@94000000 {
-			compatible = "generic-xhci";
-			reg = <0x0 0x94000000 0x0 0x10000>;
+		usb30: dwc3@94000000 {
+			compatible = "snps,dwc3";
+			reg = <0x0 0x94000000 0x0 0x100000>;
 			interrupts = <65 4>;
+			interrupt-names = "dwc3-host";
+			dr_mode = "host";
+			phy_type = "utmi_wide";
+			snps,dis_u3_susphy_quirk;
+			snps,dis_u2_susphy_quirk;
+			status = "disabled";
+		};
+
+		usb31: dwc3-usb@94100000 {
+			compatible = "snps,dwc3";
+			reg = <0x0 0x94100000 0x0 0x100000>;
+			interrupts = <64 4>;
+			interrupt-names = "dwc3-host";
+			dr_mode = "host";
+			status = "disabled";
+		};
+
+		usb20: dwc3-usb@94200000 {
+			compatible = "snps,dwc3";
+			reg = <0x0 0x94200000 0x0 0x80000>;
+			interrupts = <67 4>;
+			interrupt-names = "dwc3-host";
+			dr_mode = "host";
+			phy_type = "utmi_wide";
+			status = "disabled";
+		};
+
+		vhub0: ls-vhub@94200000 {
+			compatible = "linkedsemi,ls-vhub";
+			reg = <0x0 0x94200000 0x0 0x80000>;
+			interrupts = <67 4>;
+			status = "disabled";
+		};
+
+		vhub1: ls-vhub@94280000 {
+			compatible = "linkedsemi,ls-vhub";
+			reg = <0x0 0x94280000 0x0 0x80000>;
+			interrupts = <66 4>;
 			status = "disabled";
 		};
 
@@ -1131,6 +1175,13 @@
 			status = "disabled";
 		};
 
+		jtag_master: jtag-master@130c000 {
+			compatible = "linkedsemi,ls-jtag-master";
+			reg = <0x0 0x0130c000 0x0 0x1000>;
+			clocks = <&jtag_clk>;
+			interrupts = <132 4>;
+			status = "disabled";
+		};
 	};
 
 	ltpi0_bus: ltpi0_bus@2000000 {

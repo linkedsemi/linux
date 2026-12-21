@@ -638,6 +638,7 @@ static int ls_jtag_hw_init(struct platform_device *pdev, struct ls_jtag *ls_jtag
 {
     struct device *dev = &pdev->dev;
     struct resource *res;
+    int ret;
 
     res = platform_get_resource(pdev, IORESOURCE_MEM, 0);
     if (!res) {
@@ -648,13 +649,14 @@ static int ls_jtag_hw_init(struct platform_device *pdev, struct ls_jtag *ls_jtag
     if (IS_ERR(ls_jtag->base))
         return PTR_ERR(ls_jtag->base);
 
-    ls_jtag->clk = devm_clk_get(dev, "jtag-master-clk");
-    if (IS_ERR(ls_jtag->clk)) {
-        dev_err(ls_jtag->dev, "jtag-master-clk get failed\n");
-        return PTR_ERR(ls_jtag->clk);
-    }
+    ls_jtag->clk = devm_clk_get(dev, NULL);
+    if (IS_ERR(ls_jtag->clk))
+        return dev_err_probe(dev, PTR_ERR(ls_jtag->clk),
+                             "failed to get clock\n");
 
-    clk_prepare_enable(ls_jtag->clk);
+    ret = clk_prepare_enable(ls_jtag->clk);
+    if (ret)
+        return dev_err_probe(dev, ret, "failed to enable clock\n");
 
     ls_jtag->irq = platform_get_irq(pdev, 0);
     if (ls_jtag->irq < 0) {
