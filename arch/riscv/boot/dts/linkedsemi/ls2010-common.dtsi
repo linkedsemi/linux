@@ -217,6 +217,13 @@
 		clock-frequency = <400000000>;
 	};
 
+	peci_clk: peci-clock {
+		compatible = "fixed-clock";
+		#clock-cells = <0>;
+		/* CPU0 APB_SYS0 input configured by boot firmware (BPLL / 1). */
+		clock-frequency = <333333333>;
+	};
+
 	soc {
 		compatible = "simple-bus";
 		interrupt-parent = <&plic>;
@@ -630,27 +637,32 @@
 			status = "disabled";
 		};
 
-		peci0: peci@01302000 {
+		peci0: peci-controller@1302000 {
 			compatible = "linkedsemi,ls2010-peci";
 			reg = <0x0 0x01302000 0x0 0x1000>;
 			interrupts = <18 4>; /* C908 IRQ=18 (TRM p.31) */
-			clocks = <&clk_cpu0 40>; /* LS2010_CLK_CPU0_PECI0_APB */
+			clocks = <&peci_clk>;
 			clock-names = "apb";
-			pinctrl-names = "default";
-			pinctrl-0 = <&peci_default>;
+			/*
+			 * E906 configures GPCC0 for PECI0 before Linux boots.
+			 * pinctrl-names = "default";
+			 * pinctrl-0 = <&peci_default>;
+			 */
 			cmd-timeout-ms = <1000>;
+			clock-frequency = <1000000>; /* PECI target bit rate */
 			status = "disabled";
 		};
 
-		peci1: peci@0130e000 {
+		peci1: peci-controller@130e000 {
 			compatible = "linkedsemi,ls2010-peci";
 			reg = <0x0 0x0130e000 0x0 0x1000>;
 			interrupts = <169 4>; /* C908 IRQ=169 (TRM p.31) */
-			clocks = <&clk_cpu0 41>; /* LS2010_CLK_CPU0_PECI1_APB */
+			clocks = <&peci_clk>;
 			clock-names = "apb";
 			pinctrl-names = "default";
 			pinctrl-0 = <&peci_default>;
 			cmd-timeout-ms = <1000>;
+			clock-frequency = <1000000>; /* PECI target bit rate */
 			status = "disabled";
 		};
 
