@@ -5,7 +5,6 @@
 
 struct ls_pcie_vusb_dev;
 struct ls_pcie_vusb;
-struct device;
 
 struct ls_pcie_vusb_ops
 {
@@ -18,7 +17,6 @@ struct ls_pcie_vusb_dev
 {
     struct ls_pcie_vusb_ops *ops;
     struct ls_pcie_vusb *vusb;
-    struct device *dma_dev;
     u16 port_idx;
     u8 addr;
 };

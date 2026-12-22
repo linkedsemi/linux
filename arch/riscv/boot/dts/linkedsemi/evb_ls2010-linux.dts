@@ -84,6 +84,7 @@
 	linkedsemi,sclh-ns = <100>;
 };
 
+&vusb_pcie0 { status = "okay"; };
 /* I3C0: L0/L1 (HVI3C, 3.3V) loopback target */
 &sgmii0 { status = "okay"; };
 // &usb30 { status = "okay"; };

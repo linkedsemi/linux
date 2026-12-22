@@ -1,10 +1,13 @@
 #include <linux/kernel.h>
 #include <linux/slab.h>
+#include <linux/platform_device.h>
 #include <linux/dma-mapping.h>
 #include <linux/usb/gadget.h>
 #include "linkedsemi-pcie-vusb.h"
 #include "vhub.h"
 #include "ep.h"
+
+#define vhub_dma_dev(vhub)  ((vhub)->pdev->dev.parent)
 
 static inline struct ls_pcie_vhub_req *next_request(struct list_head *list)
 {
@@ -13,7 +16,7 @@ static inline struct ls_pcie_vhub_req *next_request(struct list_head *list)
 
 static void ls_pcie_vhub_unmap_request(struct ls_pcie_vhub_ep *ep, struct ls_pcie_vhub_req *vhub_req)
 {
-    usb_gadget_unmap_request_by_dev(ep->vhub->dev.dma_dev, &vhub_req->req, ep->dir);
+    usb_gadget_unmap_request_by_dev(vhub_dma_dev(ep->vhub), &vhub_req->req, ep->dir);
 }
 
 static int vhub_epn_kick_transfer(struct ls_pcie_vhub_ep *epn)
@@ -23,7 +26,7 @@ static int vhub_epn_kick_transfer(struct ls_pcie_vhub_ep *epn)
     struct ls_pcie_vusb_ep_req *ep_req = &vhub_req->ep_req;
     int ret;
 
-    ret = usb_gadget_map_request_by_dev(epn->vhub->dev.dma_dev, req, epn->dir);
+    ret = usb_gadget_map_request_by_dev(vhub_dma_dev(epn->vhub), req, epn->dir);
     if (ret)
         return ret;
 
@@ -105,8 +108,10 @@ static int ls_pcie_vhub_ep_gadget_giveback(struct ls_pcie_vhub_ep *ep,struct ls_
 static int ls_pcie_vhub_epn_enable(struct usb_ep *ep, const struct usb_endpoint_descriptor *desc)
 {
     struct ls_pcie_vhub_ep *vhub_ep = container_of(ep, struct ls_pcie_vhub_ep, ep);
-    printk("ls_pcie_vhub_epn_enable: ep = %p, desc->bEndpointAddress = 0x%02x\n",
-           ep, desc->bEndpointAddress);
+
+    dev_dbg(&vhub_ep->vhub->pdev->dev,
+            "epn_enable: ep = %p, bEndpointAddress = 0x%02x\n",
+            ep, desc->bEndpointAddress);
 
     vhub_ep->enabled = true;
     vhub_ep->dir = !!(desc->bEndpointAddress & USB_DIR_IN);
@@ -315,7 +320,9 @@ static int ls_pcie_vhub_epn_dequeue(struct usb_ep *ep, struct usb_request *req)
     struct ls_pcie_vhub_req *dq_req = container_of(req, struct ls_pcie_vhub_req, req);
     struct ls_pcie_vhub_req *vhub_req, *tmp;
 
-    printk("epn_dequeue: ep->address = 0x%x, req->length = %u\n", ep->address, req->length);
+    dev_dbg(&vhub_ep->vhub->pdev->dev,
+            "epn_dequeue: ep->address = 0x%x, req->length = %u\n",
+            ep->address, req->length);
 
     spin_lock(&vhub_dev->lock);
     list_for_each_entry_safe(vhub_req, tmp, &vhub_ep->req_list, node) {
