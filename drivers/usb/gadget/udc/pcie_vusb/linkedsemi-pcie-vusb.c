@@ -690,7 +690,6 @@ int ls_pcie_vusb_add_dev(struct ls_pcie_vusb_dev *dev, struct ls_pcie_vusb_ops *
             vusb->port[i].vdev = dev;
             dev->ops = ops;
             dev->port_idx = i;
-            dev->dma_dev = vusb->dev;
             spin_unlock(&vusb->port[i].lock);
             return 0;
         }
@@ -3359,7 +3358,7 @@ static int pcie_vusb_ops_init(struct ls_pcie_vusb *vusb)
     et_reg.base = (char *)vusb->base + LS_PCOE_VUSB_XHCI_ET_OFFSET + LS_PCIE_VUSB_CPU_WR_OFFSET;
     pt_reg.base = (char *)vusb->base + LS_PCOE_VUSB_XHCI_OP_OFFSET + LS_PCIE_VUSB_CPU_WR_OFFSET;
     submit_reg.base = (char *)vusb->base + LS_PCOE_VUSB_TRANSFER + LS_PCIE_VUSB_CPU_WR_OFFSET;
-    port_update_reg.base = (char *)vusb->base + LS_PCOE_VUSB_TRANSFER + LS_PCIE_VUSB_CPU_WR_OFFSET;
+    port_update_reg.base = (char *)vusb->base + LS_PCOE_VUSB_PORT_CHANGE + LS_PCIE_VUSB_CPU_WR_OFFSET;
 
     pcie_vusb_reg_ops_register(vusb, &rt_reg);
     pcie_vusb_reg_ops_register(vusb, &db_reg);

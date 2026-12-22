@@ -955,6 +955,11 @@
 			reg = <0x0 0x90928000 0x0 0x1000>;
 		};
 
+		ddr_sys_cfg: syscon@a4020000 {
+			compatible = "syscon";
+			reg = <0x0 0xa4020000 0x0 0x1000>;
+		};
+
 		video0: video0@90900000 {
 			compatible = "linkedsemi,video";
 			reg = <0x0 0x90900000 0x0 0x10000    /*  VPN0 */
@@ -1024,6 +1029,21 @@
 			msgd-tx-addr = <0xffffffff 0xfffff000>;
 			interrupts = <193 4>;
 			status = "disabled";
+		};
+
+		vusb_pcie0: vusb-pcie@96012000 {
+			compatible = "linkedsemi,ls-pcie-vusb";
+			reg = <0x0 0x96012000 0x0 0x1000>;
+			interrupts = <179 4>;
+			dmas = <&pcie0_dma 0>, <&pcie0_dma 8>;
+			dma-names = "tx", "rx";
+			msi-addr-syscon = <&ddr_sys_cfg 0x4c>;
+			msi-data-syscon = <&ddr_sys_cfg 0x48>;
+			status = "disabled";
+			vhub: usb-vhub@0 {
+				compatible = "linkedsemi,ls-pcie-vhub";
+				status = "okay";
+			};
 		};
 
 		pcie1_atu: syscon@90700000 {

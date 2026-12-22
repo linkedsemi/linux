@@ -98,6 +98,8 @@ static uint8_t vhub_str1[] = { 24, USB_DT_STRING,
     0x62, 0x00
 };
 
+#define vhub_dma_dev(vhub)  ((vhub)->pdev->dev.parent)
+
 static int ls_pcie_vhub_ep_send(struct ls_pcie_vhub_ep *ep, uint8_t ep_num, void *data, size_t length, bool stall)
 {
     struct ls_pcie_vusb_ep_req *req;
@@ -560,7 +562,7 @@ static int ls_pcie_vhub_class_req(struct ls_pcie_vhub *vhub, struct usb_ctrlrequ
     case GetTTState:
         return ls_pcie_vhub_ep0_submit(vhub, "\0\0", MIN_T(uint16_t, wLength, 2), false);
     default:
-        printk("Unknown class request\n");
+        dev_warn(&vhub->pdev->dev, "unknown class request\n");
         return ls_pcie_vhub_stall(vhub);
     }
     return 0;
@@ -598,8 +600,11 @@ static struct ls_pcie_vhub_dev *ls_pcie_vhub_get_setup_dev(struct ls_pcie_vhub *
 
 static int vhub_handle_root_setup(struct ls_pcie_vhub *vhub, struct usb_ctrlrequest *ctrl)
 {
-    printk("vhub_setup: type=0x%x, request=0x%x, value=0x%x, index=0x%x, length=%d\n",
-            ctrl->bRequestType, ctrl->bRequest, ctrl->wValue, ctrl->wIndex, ctrl->wLength);
+    dev_dbg(&vhub->pdev->dev,
+            "setup: type=0x%02x, request=0x%02x, value=0x%04x, index=0x%04x, length=%d\n",
+            ctrl->bRequestType, ctrl->bRequest,
+            le16_to_cpu(ctrl->wValue), le16_to_cpu(ctrl->wIndex),
+            le16_to_cpu(ctrl->wLength));
 
     switch (ctrl->bRequestType & USB_TYPE_MASK) {
     case USB_TYPE_STANDARD:
@@ -624,7 +629,7 @@ static int vhub_handle_dev_setup(struct ls_pcie_vhub *vhub, struct usb_ctrlreque
         dev = ls_pcie_vhub_find_dev(vhub, addr);
 
     if (!dev) {
-        printk("vhub: no device for addr %u\n", addr);
+        dev_dbg(&vhub->pdev->dev, "no device for addr %u\n", addr);
         return -ENODEV;
     }
 
@@ -659,7 +664,7 @@ static int vhub_set_address(struct ls_pcie_vusb_dev *vdev, uint8_t addr)
 
     dev = ls_pcie_vhub_get_setup_dev(vhub);
     if (!dev) {
-        printk("can't find setup dev for addr %d\n", addr);
+        dev_dbg(&vhub->pdev->dev, "can't find setup dev for addr %d\n", addr);
         return -ENODEV;
     }
 
@@ -709,8 +714,8 @@ static DEVICE_ATTR_RW(debug_cmd);
 
 static int ls_pcie_vhub_ep_init(struct ls_pcie_vhub *vhub)
 {
-    vhub->ep0.buf = dma_alloc_coherent(vhub->dev.dma_dev, 64, &vhub->ep0.buf_dma, GFP_KERNEL);
-    vhub->ep1.buf = dma_alloc_coherent(vhub->dev.dma_dev, 512, &vhub->ep1.buf_dma, GFP_KERNEL);
+    vhub->ep0.buf = dma_alloc_coherent(vhub_dma_dev(vhub), 64, &vhub->ep0.buf_dma, GFP_KERNEL);
+    vhub->ep1.buf = dma_alloc_coherent(vhub_dma_dev(vhub), 512, &vhub->ep1.buf_dma, GFP_KERNEL);
     if (!vhub->ep0.buf || !vhub->ep1.buf)
         return -ENOMEM;
 
@@ -750,7 +755,7 @@ static int ls_pcie_vhub_probe(struct platform_device *pdev)
     for (int i = 0; i < vhub->ports_num; i++) {
         ls_pcie_vhub_dev_init(vhub, i);
     }
-    printk("ls_pcie_vhub_probe\n");
+    dev_info(&pdev->dev, "probed\n");
 
     return 0;
 }
@@ -759,7 +764,7 @@ static void ls_pcie_vhub_remove(struct platform_device *pdev)
 {
     struct ls_pcie_vhub *vhub =  platform_get_drvdata(pdev);
 
-    printk("ls_pcie_vhub_remove!!\n");
+    dev_info(&pdev->dev, "removed\n");
 
     device_remove_file(&pdev->dev, &dev_attr_debug_cmd);
 
@@ -771,9 +776,9 @@ static void ls_pcie_vhub_remove(struct platform_device *pdev)
     }
 
     if (vhub->ep0.buf)
-        dma_free_coherent(vhub->dev.dma_dev, 64, vhub->ep0.buf, vhub->ep0.buf_dma);
+        dma_free_coherent(vhub_dma_dev(vhub), 64, vhub->ep0.buf, vhub->ep0.buf_dma);
     if (vhub->ep1.buf)
-        dma_free_coherent(vhub->dev.dma_dev, 512, vhub->ep1.buf, vhub->ep1.buf_dma);
+        dma_free_coherent(vhub_dma_dev(vhub), 512, vhub->ep1.buf, vhub->ep1.buf_dma);
 
     ls_pcie_vusb_delete_dev(&vhub->dev);
 }
@@ -854,7 +859,7 @@ static int run_debug_cmd(struct ls_pcie_vhub *vhub, char *buf)
             return debug_cmds[i].handler(vhub, argc, argv);
     }
 
-    printk("unknown cmd: %s\n", argv[0]);
+    dev_dbg(&vhub->pdev->dev, "unknown cmd: %s\n", argv[0]);
     return -EINVAL;
 }
 

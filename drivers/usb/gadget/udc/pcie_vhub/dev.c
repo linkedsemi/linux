@@ -10,21 +10,23 @@
 #include <linux/interrupt.h>
 #include <linux/ioport.h>
 #include <linux/kthread.h>
+#include <linux/platform_device.h>
 #include <linux/dma-mapping.h>
 #include <linux/usb/composite.h>
 #include "vhub.h"
 #include "ep.h"
 
 #define gadget_to_vdev(g)           (dev_get_platdata(&g->dev))
+#define vhub_dma_dev(vhub)          ((vhub)->pdev->dev.parent)
 
 static int ls_pcie_vhub_ep0_map_req(struct ls_pcie_vhub *vhub, struct ls_pcie_vhub_req *req)
 {
-    return usb_gadget_map_request_by_dev(vhub->dev.dma_dev, &req->req, req->vhub_ep->dir);
+    return usb_gadget_map_request_by_dev(vhub_dma_dev(vhub), &req->req, req->vhub_ep->dir);
 }
 
 static void ls_pcie_vhub_ep0_unmap_req(struct ls_pcie_vhub *vhub, struct ls_pcie_vhub_req *req)
 {
-    usb_gadget_unmap_request_by_dev(vhub->dev.dma_dev, &req->req, req->vhub_ep->dir);
+    usb_gadget_unmap_request_by_dev(vhub_dma_dev(vhub), &req->req, req->vhub_ep->dir);
 }
 
 static int ep0_delegate_req(struct ls_pcie_vhub_dev *dev, struct usb_ctrlrequest *ctrl)
@@ -185,7 +187,7 @@ static int ep0_set_address(struct ls_pcie_vhub_dev *dev, struct usb_ctrlrequest 
         return -EINVAL;
 
     dev->addr = wValue & 0x7f;
-    printk("port %d set address %d\n", dev->port_index, dev->addr);
+    dev_dbg(&dev->gadget->dev, "port %d set address %d\n", dev->port_index, dev->addr);
     usb_gadget_set_state(dev->gadget, USB_STATE_ADDRESS);
     return 0;
 }
@@ -239,11 +241,9 @@ static int ep0_std_req(struct ls_pcie_vhub_dev *dev, struct usb_ctrlrequest *ctr
         ret = ep0_set_config(dev, ctrl);
         break;
     case USB_REQ_SET_SEL:
-        printk("USB_REQ_SET_SEL\n");
         ret = -EOPNOTSUPP;
         break;
     case USB_REQ_SET_ISOCH_DELAY:
-        printk("USB_REQ_SET_ISOCH_DELAY\n");
         ret = -EOPNOTSUPP;
         break;
     default:
@@ -261,8 +261,11 @@ int ls_pcie_vhub_dev_setup(struct ls_pcie_vhub_dev *dev, struct usb_ctrlrequest 
 {
     int ret;
 
-    printk("dev_setup: port=%d, type=0x%x, request=0x%x, value=0x%x, index=0x%x, length=%d\n",
-           dev->port_index, ctrl->bRequestType, ctrl->bRequest, ctrl->wValue, ctrl->wIndex, ctrl->wLength);
+    dev_dbg(&dev->gadget->dev,
+            "setup: port=%d, type=0x%02x, request=0x%02x, value=0x%04x, index=0x%04x, length=%d\n",
+            dev->port_index, ctrl->bRequestType, ctrl->bRequest,
+            le16_to_cpu(ctrl->wValue), le16_to_cpu(ctrl->wIndex),
+            le16_to_cpu(ctrl->wLength));
 
     dev->ep0.dir = !!(ctrl->bRequestType & USB_DIR_IN);
 
@@ -526,7 +529,7 @@ static struct usb_ep *udc_match_ep(struct usb_gadget *gadget,
 
     list_for_each_entry(ep, &gadget->ep_list, ep_list) {
         if (usb_gadget_ep_match_desc(gadget, ep, desc, ss)) {
-            printk("list_for_each_entry: found ep = %p\n", ep);
+            dev_dbg(&gadget->dev, "match existing ep = %p\n", ep);
             return ep;
         }
     }
@@ -535,7 +538,8 @@ static struct usb_ep *udc_match_ep(struct usb_gadget *gadget,
     if (!vhub_ep)
         return NULL;
     vhub_ep->dir = !!(desc->bEndpointAddress & USB_DIR_IN);
-    printk("ls_pcie_vhub_match_ep: found ep = %p, dir = %d, name = %s\n", &vhub_ep->ep, vhub_ep->dir, vhub_ep->ep.name);
+    dev_dbg(&gadget->dev, "alloc ep = %p, dir = %d, name = %s\n",
+            &vhub_ep->ep, vhub_ep->dir, vhub_ep->ep.name);
 
     return &vhub_ep->ep;
 }
@@ -544,7 +548,7 @@ static int udc_start(struct usb_gadget *gadget, struct usb_gadget_driver *driver
 {
     struct ls_pcie_vhub_dev *dev = gadget_to_vdev(gadget);
 
-    printk("udc_start called, driver name = %s\n", driver->driver.name);
+    dev_dbg(&gadget->dev, "udc_start called, driver name = %s\n", driver->driver.name);
 
     spin_lock(&dev->lock);
     dev->driver = driver;
@@ -558,7 +562,7 @@ static int udc_stop(struct usb_gadget *gadget)
     struct ls_pcie_vhub_dev *dev = gadget_to_vdev(gadget);
     struct ls_pcie_vhub_ep *ep, *tmp;
 
-    printk("udc_stop called\n");
+    dev_dbg(&gadget->dev, "udc_stop called\n");
 
     list_for_each_entry_safe(ep, tmp, &dev->ep_allocated, dev_node) {
         ls_pcie_vhub_flush_ep_requests(ep, -ESHUTDOWN);
@@ -628,7 +632,7 @@ int ls_pcie_vhub_dev_init(struct ls_pcie_vhub *vhub, uint8_t port_idx)
     ret = device_add(dev->udc_dev);
     if (ret) {
         dev->udc_dev = NULL;
-        printk("failed to add udc device\n");
+        dev_err(&vhub->pdev->dev, "failed to add udc device\n");
         return ret;
     }
 
@@ -640,7 +644,7 @@ int ls_pcie_vhub_dev_init(struct ls_pcie_vhub *vhub, uint8_t port_idx)
 
     ls_pcie_vhub_dev_ep0_init(dev);
 
-    dev->ep0.buf = dma_alloc_coherent(dev->vhub->dev.dma_dev, 64, &dev->ep0.buf_dma, GFP_KERNEL);
+    dev->ep0.buf = dma_alloc_coherent(vhub_dma_dev(dev->vhub), 64, &dev->ep0.buf_dma, GFP_KERNEL);
     if (!dev->ep0.buf) {
         ret = -ENOMEM;
         goto err_gadget;
@@ -691,7 +695,7 @@ int ls_pcie_vhub_dev_deinit(struct ls_pcie_vhub *vhub, uint8_t port_idx)
         device_unregister(dev->udc_dev);
 
     if (dev->ep0.buf) {
-        dma_free_coherent(dev->vhub->dev.dma_dev, dev->ep0.buf_len, dev->ep0.buf, dev->ep0.buf_dma);
+        dma_free_coherent(vhub_dma_dev(dev->vhub), dev->ep0.buf_len, dev->ep0.buf, dev->ep0.buf_dma);
         dev->ep0.buf = NULL;
     }
 
