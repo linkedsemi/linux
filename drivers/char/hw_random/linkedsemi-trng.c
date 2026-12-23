@@ -27,9 +27,11 @@
 
 /* Register offsets */
 #define LS_TRNG_CTRL		0x00
+#define LS_TRNG_SMODE		0x08
 #define LS_TRNG_STAT		0x0c
 #define LS_TRNG_IE		0x10
 #define LS_TRNG_ISTAT		0x14
+#define LS_TRNG_ALARMS		0x18
 #define LS_TRNG_RAND		0x24
 
 /* CTRL commands */
@@ -37,12 +39,19 @@
 #define LS_TRNG_CMD_CREATE_STATE	0x3
 #define LS_TRNG_CMD_GEN_RANDOM		0x6
 #define LS_TRNG_CMD_ADVANCE_STATE	0x7
+#define LS_TRNG_CMD_ZEROIZE		0xf
+
+#define LS_TRNG_SMODE_NONCE	BIT(0)
 
 #define LS_TRNG_IE_GLBL		BIT(31)
 #define LS_TRNG_IE_DONE		BIT(4)
 
 #define LS_TRNG_STAT_BUSY	BIT(31)
+#define LS_TRNG_ISTAT_ZEROIZE	BIT(0)
 #define LS_TRNG_ISTAT_DONE	BIT(4)
+#define LS_TRNG_ISTAT_ALL	GENMASK(4, 0)
+/* Databook §4.1.7: write 1 to ILLEGAL_CMD_SEQ[4] and 4'b1111 to FAILED_TEST_ID[3:0]. */
+#define LS_TRNG_ALARMS_CLEAR	GENMASK(4, 0)
 
 #define LS_TRNG_BITS_PER_CMD	128
 #define LS_TRNG_BYTES_PER_CMD	(LS_TRNG_BITS_PER_CMD / 8)
@@ -54,6 +63,7 @@
 #define LS_TRNG_QUALITY		900
 
 struct ls_trng {
+	struct device		*dev;
 	struct hwrng		rng;
 	void __iomem		*base;
 	struct completion	cmd_done;
@@ -116,6 +126,10 @@ static int ls_trng_command(struct ls_trng *trng, u32 cmd)
 
 		ret = readl_poll_timeout(trng->base + LS_TRNG_ISTAT, val, val & LS_TRNG_ISTAT_DONE, LS_TRNG_POLL_US, LS_TRNG_TIMEOUT_US);
 		if (ret) {
+			u32 alarms = readl(trng->base + LS_TRNG_ALARMS);
+
+			if (alarms)
+				dev_err(trng->dev, "cmd 0x%x failed, ALARMS=0x%x\n", cmd, alarms);
 			return ret;
 		}
 
@@ -127,6 +141,10 @@ static int ls_trng_command(struct ls_trng *trng, u32 cmd)
 	writel(cmd, trng->base + LS_TRNG_CTRL);
 
 	if (!wait_for_completion_timeout(&trng->cmd_done, usecs_to_jiffies(LS_TRNG_TIMEOUT_US))) {
+		u32 alarms = readl(trng->base + LS_TRNG_ALARMS);
+
+		if (alarms)
+			dev_err(trng->dev, "cmd 0x%x timed out, ALARMS=0x%x\n", cmd, alarms);
 		ret = ls_trng_recover(trng);
 		return ret ? ret : -ETIMEDOUT;
 	}
@@ -197,6 +215,70 @@ static int ls_trng_read(struct hwrng *rng, void *data, size_t max, bool wait)
 	return ret ? ret : -EIO;
 }
 
+static int ls_trng_reset_state(struct ls_trng *trng)
+{
+	u32 val, alarms, smode;
+	int ret;
+
+	/* Mask interrupts during probe-time polling setup. */
+	writel(0, trng->base + LS_TRNG_IE);
+
+	ret = readl_poll_timeout(trng->base + LS_TRNG_STAT, val,
+				 !(val & LS_TRNG_STAT_BUSY),
+				 LS_TRNG_POLL_US, LS_TRNG_TIMEOUT_US);
+	if (ret)
+		return ret;
+
+	/*
+	 * Clear any latched hardware alarms before issuing commands.
+	 * Per DWC TRNG 2.00a Databook §4.1.7, clearing requires writing 1 to
+	 * ILLEGAL_CMD_SEQ and 4'b1111 to FAILED_TEST_ID (0x1f); writing any
+	 * other value to FAILED_TEST_ID has no effect. Clearing ISTAT.ALARMS
+	 * also deasserts O_alarm (§4.1.6).
+	 */
+	alarms = readl(trng->base + LS_TRNG_ALARMS);
+	if (alarms) {
+		dev_warn(trng->dev, "clearing stale TRNG alarms: 0x%x\n", alarms);
+		writel(LS_TRNG_ALARMS_CLEAR, trng->base + LS_TRNG_ALARMS);
+	}
+	writel(LS_TRNG_ISTAT_ALL, trng->base + LS_TRNG_ISTAT);
+
+	/*
+	 * Ensure internal noise seeding (non-nonce mode) while idle (§4.1.3).
+	 * Changing SMODE.NONCE triggers an automatic zeroize, so re-poll BUSY.
+	 */
+	smode = readl(trng->base + LS_TRNG_SMODE);
+	if (smode & LS_TRNG_SMODE_NONCE) {
+		writel(smode & ~LS_TRNG_SMODE_NONCE, trng->base + LS_TRNG_SMODE);
+		ret = readl_poll_timeout(trng->base + LS_TRNG_STAT, val,
+					 !(val & LS_TRNG_STAT_BUSY),
+					 LS_TRNG_POLL_US, LS_TRNG_TIMEOUT_US);
+		if (ret)
+			return ret;
+	}
+
+	/*
+	 * Zeroize the DRBG state (§3.2.9 / §9.4) so module reload or warm
+	 * reboot without a hardware reset line does not trigger ILLEGAL_CMD_SEQ.
+	 */
+	writel(LS_TRNG_CMD_ZEROIZE, trng->base + LS_TRNG_CTRL);
+	ret = readl_poll_timeout(trng->base + LS_TRNG_ISTAT, val,
+				 val & LS_TRNG_ISTAT_ZEROIZE,
+				 LS_TRNG_POLL_US, LS_TRNG_TIMEOUT_US);
+	if (ret)
+		return ret;
+
+	ret = readl_poll_timeout(trng->base + LS_TRNG_STAT, val,
+				 !(val & LS_TRNG_STAT_BUSY),
+				 LS_TRNG_POLL_US, LS_TRNG_TIMEOUT_US);
+	if (ret)
+		return ret;
+
+	writel(LS_TRNG_ISTAT_ALL, trng->base + LS_TRNG_ISTAT);
+
+	return 0;
+}
+
 static void ls_trng_disable_ie(void *data)
 {
 	struct ls_trng *trng = data;
@@ -216,6 +298,7 @@ static int ls_trng_probe(struct platform_device *pdev)
 	if (!trng) {
 		return -ENOMEM;
 	}
+	trng->dev = dev;
 
 	trng->base = devm_platform_ioremap_resource(pdev, 0);
 	if (IS_ERR(trng->base)) {
@@ -249,6 +332,11 @@ static int ls_trng_probe(struct platform_device *pdev)
 		}
 		irq = 0;
 	}
+
+	/* Return hardware to clean unseeded state before seeding. */
+	ret = ls_trng_reset_state(trng);
+	if (ret)
+		return dev_err_probe(dev, ret, "failed to zeroize TRNG\n");
 
 	/* Seed with polling first, matching the Zephyr driver. */
 	ret = ls_trng_command(trng, LS_TRNG_CMD_GEN_NOISE);
@@ -307,4 +395,5 @@ static struct platform_driver ls_trng_driver = {
 };
 module_platform_driver(ls_trng_driver);
 
+MODULE_DESCRIPTION("Linkedsemi LS2010 true random number generator driver");
 MODULE_LICENSE("GPL");
