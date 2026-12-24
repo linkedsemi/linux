@@ -187,6 +187,13 @@
 		};
 	};
 
+	adc_clk: adc-clock {
+		compatible = "fixed-clock";
+		#clock-cells = <0>;
+		/* CPU1 APB input configured by boot firmware (BPLL / 1). */
+		clock-frequency = <333333333>;
+	};
+
 	emmc_clk: emmc-clock {
 		compatible = "fixed-clock";
 		#clock-cells = <0>;
@@ -1153,34 +1160,45 @@
 		};
 
 		adc0: adc@6050b000 {
-			compatible = "linkedsemi,ls2010-adc12b";
+			compatible = "linkedsemi,ls2010-adc";
 			reg = <0x0 0x6050b000 0x0 0x100>;
-			interrupts = <155 4>;
+			interrupts = <141 4>;
 			#io-channel-cells = <1>;
 			linkedsemi,ana-syscon = <&ana_cpu_sys 0x1>;
-			linkedsemi,vref-mv = <2500>;
+			clocks = <&adc_clk>;
+			clock-names = "apb";
+			linkedsemi,trigger-syscon = <&cpu1_sys 0x2e0>;
 			linkedsemi,adc-clk-div = <36>;
 			status = "disabled";
 		};
 
 		adc1: adc@6050c000 {
-			compatible = "linkedsemi,ls2010-adc12b";
+			compatible = "linkedsemi,ls2010-adc";
 			reg = <0x0 0x6050c000 0x0 0x100>;
-			interrupts = <182 4>;
+			interrupts = <168 4>;
 			#io-channel-cells = <1>;
 			linkedsemi,ana-syscon = <&ana_cpu_sys 0x2>;
-			linkedsemi,vref-mv = <2500>;
+			clocks = <&adc_clk>;
+			clock-names = "apb";
+			linkedsemi,trigger-syscon = <&cpu1_sys 0x2fc>;
 			linkedsemi,adc-clk-div = <36>;
 			status = "disabled";
 		};
 
+		top_dig: syscon@a0014000 {
+			compatible = "syscon";
+			reg = <0x0 0xa0014000 0x0 0x1000>;
+		};
+
 		adc2: adc@6050d000 {
-			compatible = "linkedsemi,ls2010-adc12b";
+			compatible = "linkedsemi,ls2010-adc";
 			reg = <0x0 0x6050d000 0x0 0x100>;
-			interrupts = <196 4>;
+			interrupts = <182 4>;
 			#io-channel-cells = <1>;
 			linkedsemi,ana-syscon = <&ana_cpu_sys 0x4>;
-			linkedsemi,vref-mv = <2500>;
+			clocks = <&adc_clk>;
+			clock-names = "apb";
+			linkedsemi,trigger-syscon = <&cpu1_sys 0x38c>;
 			linkedsemi,adc-clk-div = <36>;
 			status = "disabled";
 		};

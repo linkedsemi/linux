@@ -851,6 +851,17 @@ config IMX93_ADC
 	  This driver can also be built as a module. If so, the module will be
 	  called imx93_adc.
 
+config LINKEDSEMI_ADC
+	tristate "Linkedsemi CMU910PIX ADC"
+	depends on OF && HAS_IOMEM && MFD_SYSCON
+	help
+	  Enable 10-bit voltage and on-chip temperature readings on the
+	  Linkedsemi CMU910. Each IIO raw read returns the second of two
+	  software-triggered conversions.
+
+	  To build this driver as a module, choose M here. The module
+	  will be called linkedsemi-adc.
+
 config LP8788_ADC
 	tristate "LP8788 ADC driver"
 	depends on MFD_LP8788
