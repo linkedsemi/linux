@@ -92,9 +92,34 @@
 // &vhub0 { status = "okay"; };
 // &usb20 { status = "okay"; };
 &jtag_master { status = "okay"; };
-&adc0 { status = "okay"; };
-&adc1 { status = "okay"; };
-&adc2 { status = "okay"; };
+/* J51 connects the EVB's nominal 1.8 V external ADC references. */
+&adc0 {
+	linkedsemi,reference = <5>;
+	linkedsemi,vref-microvolt = <1800000>;
+	linkedsemi,clk-cfg = <0>;
+	linkedsemi,channel-mask = <0xff>;
+	linkedsemi,reference-settle-us = <10000>;
+	status = "okay";
+};
+
+&adc1 {
+	linkedsemi,reference = <5>;
+	linkedsemi,vref-microvolt = <1800000>;
+	linkedsemi,clk-cfg = <0>;
+	linkedsemi,channel-mask = <0xff>;
+	linkedsemi,reference-settle-us = <10000>;
+	status = "okay";
+};
+
+&adc2 {
+	linkedsemi,reference = <5>;
+	linkedsemi,vref-microvolt = <1800000>;
+	linkedsemi,clk-cfg = <0>;
+	linkedsemi,channel-mask = <0xf>;
+	linkedsemi,temperature-syscon = <&top_dig 0x60>;
+	linkedsemi,reference-settle-us = <10000>;
+	status = "okay";
+};
 &pcie0_dma { status = "okay"; };
 &pcie1_dma { status = "okay"; };
 // &ls_mmbi { status = "okay"; };
