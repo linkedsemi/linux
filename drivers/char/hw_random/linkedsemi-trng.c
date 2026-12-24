@@ -30,6 +30,7 @@
 #define LS_TRNG_STAT		0x0c
 #define LS_TRNG_IE		0x10
 #define LS_TRNG_ISTAT		0x14
+#define LS_TRNG_ALARMS		0x18
 #define LS_TRNG_RAND		0x24
 
 /* CTRL commands */
@@ -37,12 +38,17 @@
 #define LS_TRNG_CMD_CREATE_STATE	0x3
 #define LS_TRNG_CMD_GEN_RANDOM		0x6
 #define LS_TRNG_CMD_ADVANCE_STATE	0x7
+#define LS_TRNG_CMD_ZEROIZE		0xf
 
 #define LS_TRNG_IE_GLBL		BIT(31)
 #define LS_TRNG_IE_DONE		BIT(4)
 
 #define LS_TRNG_STAT_BUSY	BIT(31)
+#define LS_TRNG_ISTAT_ZEROIZE	BIT(0)
 #define LS_TRNG_ISTAT_DONE	BIT(4)
+#define LS_TRNG_ISTAT_ALL	GENMASK(4, 0)
+/* Databook §4.1.7: write 1 to ILLEGAL_CMD_SEQ[4] and 4'b1111 to FAILED_TEST_ID[3:0]. */
+#define LS_TRNG_ALARMS_CLEAR	GENMASK(4, 0)
 
 #define LS_TRNG_BITS_PER_CMD	128
 #define LS_TRNG_BYTES_PER_CMD	(LS_TRNG_BITS_PER_CMD / 8)
@@ -197,6 +203,33 @@ static int ls_trng_read(struct hwrng *rng, void *data, size_t max, bool wait)
 	return ret ? ret : -EIO;
 }
 
+static int ls_trng_reset_state(struct ls_trng *trng)
+{
+	u32 val;
+	int ret;
+
+	ret = readl_poll_timeout(trng->base + LS_TRNG_STAT, val,
+				 !(val & LS_TRNG_STAT_BUSY),
+				 LS_TRNG_POLL_US, LS_TRNG_TIMEOUT_US);
+	if (ret)
+		return ret;
+
+	if (readl(trng->base + LS_TRNG_ALARMS))
+		writel(LS_TRNG_ALARMS_CLEAR, trng->base + LS_TRNG_ALARMS);
+	writel(LS_TRNG_ISTAT_ALL, trng->base + LS_TRNG_ISTAT);
+
+	writel(LS_TRNG_CMD_ZEROIZE, trng->base + LS_TRNG_CTRL);
+	ret = readl_poll_timeout(trng->base + LS_TRNG_ISTAT, val,
+				 val & LS_TRNG_ISTAT_ZEROIZE,
+				 LS_TRNG_POLL_US, LS_TRNG_TIMEOUT_US);
+	if (ret)
+		return ret;
+
+	writel(LS_TRNG_ISTAT_ALL, trng->base + LS_TRNG_ISTAT);
+
+	return 0;
+}
+
 static void ls_trng_disable_ie(void *data)
 {
 	struct ls_trng *trng = data;
@@ -249,6 +282,10 @@ static int ls_trng_probe(struct platform_device *pdev)
 		}
 		irq = 0;
 	}
+
+	ret = ls_trng_reset_state(trng);
+	if (ret)
+		return dev_err_probe(dev, ret, "failed to zeroize TRNG\n");
 
 	/* Seed with polling first, matching the Zephyr driver. */
 	ret = ls_trng_command(trng, LS_TRNG_CMD_GEN_NOISE);
@@ -307,4 +344,5 @@ static struct platform_driver ls_trng_driver = {
 };
 module_platform_driver(ls_trng_driver);
 
+MODULE_DESCRIPTION("Linkedsemi LS2010 true random number generator driver");
 MODULE_LICENSE("GPL");
