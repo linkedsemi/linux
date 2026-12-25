@@ -213,9 +213,13 @@ int linkedsemi_pcie_atu_update_outbound_msg(struct pcie_atu_info *info,
 		return ret;
 	ctrl2 &= ~(LS_PCIE_ATU_OUTBOUND_TAG_MASK |
 		   LS_PCIE_ATU_OUTBOUND_TAG_SUBSTITUTE_EN);
-	if (tag)
-		ctrl2 |= ((u32)tag << LS_PCIE_ATU_OUTBOUND_TAG_SHIFT) |
-			 LS_PCIE_ATU_OUTBOUND_TAG_SUBSTITUTE_EN;
+	/*
+	 * Tag 0 is a legal PCIe tag. Always enable substitution so the
+	 * caller-supplied tag (including 0) is what reaches the TLP header;
+	 * otherwise the DMA engine's default tag is used for tag 0.
+	 */
+	ctrl2 |= ((u32)tag << LS_PCIE_ATU_OUTBOUND_TAG_SHIFT) |
+		 LS_PCIE_ATU_OUTBOUND_TAG_SUBSTITUTE_EN;
 
 	return regmap_write(map, base + LS_PCIE_ATU_REGION_CTRL2, ctrl2);
 }
