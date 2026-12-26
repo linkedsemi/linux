@@ -127,3 +127,19 @@
 &trng0 { status = "okay"; };
 &video0 { status = "okay"; };
 /* PECI1 not brought out to any physical ball — keep disabled */
+
+/* E906 selects the J62 pad mux and enables the DIN and DOUT receivers. */
+&sgpiom0 {
+	ngpios = <256>;
+	bus-frequency = <10000>;
+	drive-push-pull;
+	status = "okay";
+};
+
+/* E906 selects the J63 mst10 route and enables the data receivers. */
+&sgpiom1 {
+	ngpios = <256>;
+	bus-frequency = <10000>;
+	drive-push-pull;
+	status = "okay";
+};

@@ -19,7 +19,6 @@
 
 #define LINKEDSEMI_SGPIO_CLK_DIV_MASK    GENMASK(31, 16)
 #define LINKEDSEMI_SGPIO_ENABLE        BIT(0)
-#define LINKEDSEMI_SGPIO_PINS_SHIFT        5
 #define LINKEDSEMI_SGPIO_PINS_MASK         GENMASK(10, 5)
 #define LINKEDSEMI_SGPIO_PUSH_PULL         BIT(1)
 #define LINKEDSEMI_SGPIO_CONFIG_MASK       (LINKEDSEMI_SGPIO_CLK_DIV_MASK | \
@@ -31,14 +30,9 @@
 #define LINKEDSEMI_SGPIO_RESOURCE_SIZE     0x184
 #define LINKEDSEMI_SGPIO_CONFIG_TIMEOUT_US 10000
 
-struct linkedsemi_sgpio_pdata {
-    const u32 pin_mask;
-};
-
 struct linkedsemi_sgpio {
     struct gpio_chip chip;
     struct device *dev;
-    struct clk *pclk;
     raw_spinlock_t lock;
     void __iomem *base;
     unsigned int irq;
@@ -55,7 +49,6 @@ struct linkedsemi_sgpio_bank {
     u16    irq_regs;
     u16    status_regs;
     u16    tolerance_regs;
-    // const char  names[4][3];
 };
 
 /*
@@ -128,51 +121,11 @@ static const struct linkedsemi_sgpio_bank linkedsemi_sgpio_banks[] = {
     },
 };
 
-enum linkedsemi_sgpio_reg {
-    reg_val,
-    reg_rdata,
-    reg_irq_enable,
-    reg_irq_type0,
-    reg_irq_type1,
-    reg_irq_type2,
-    reg_irq_status,
-    reg_tolerance,
-};
-
-#define GPIO_VAL_VALUE      0x00
-#define GPIO_IRQ_ENABLE     0x00
 #define GPIO_IRQ_TYPE0      0x04
 #define GPIO_IRQ_TYPE1      0x08
-#define GPIO_IRQ_TYPE2      0x0C
+#define GPIO_IRQ_TYPE2      0x0c
 
-static void __iomem *bank_reg(struct linkedsemi_sgpio *gpio,
-                     const struct linkedsemi_sgpio_bank *bank,
-                     const enum linkedsemi_sgpio_reg reg)
-{
-    switch (reg) {
-    case reg_val:
-        return gpio->base + bank->val_regs + GPIO_VAL_VALUE;
-    case reg_rdata:
-        return gpio->base + bank->rdata_reg;
-    case reg_irq_enable:
-        return gpio->base + bank->irq_regs + GPIO_IRQ_ENABLE;
-    case reg_irq_type0:
-        return gpio->base + bank->irq_regs + GPIO_IRQ_TYPE0;
-    case reg_irq_type1:
-        return gpio->base + bank->irq_regs + GPIO_IRQ_TYPE1;
-    case reg_irq_type2:
-        return gpio->base + bank->irq_regs + GPIO_IRQ_TYPE2;
-    case reg_irq_status:
-        /* SGPIO6 STATUS crosses the 0xa0..0xff register hole. */
-        return gpio->base + bank->status_regs;
-    case reg_tolerance:
-        return gpio->base + bank->tolerance_regs;
-    default:
-        /* acturally if code runs to here, it's an error case */
-        BUG();
-    }
-}
-
+/* Use explicit bank offsets, including SGPIO6 STATUS after the register hole. */
 #define GPIO_BANK(x)    ((x) >> 6)
 #define GPIO_OFFSET(x)  ((x) & GENMASK(5, 0))
 #define GPIO_BIT(x)     BIT(GPIO_OFFSET(x) >> 1)
@@ -185,13 +138,6 @@ static const struct linkedsemi_sgpio_bank *to_bank(unsigned int offset)
 
     WARN_ON(bank >= ARRAY_SIZE(linkedsemi_sgpio_banks));
     return &linkedsemi_sgpio_banks[bank];
-}
-
-static int linkedsemi_sgpio_init_valid_mask(struct gpio_chip *gc,
-        unsigned long *valid_mask, unsigned int ngpios)
-{
-    bitmap_set(valid_mask, 0, ngpios);
-    return 0;
 }
 
 static void linkedsemi_sgpio_irq_init_valid_mask(struct gpio_chip *gc,
@@ -216,13 +162,13 @@ static int linkedsemi_sgpio_get(struct gpio_chip *gc, unsigned int offset)
     struct linkedsemi_sgpio *gpio = gpiochip_get_data(gc);
     const struct linkedsemi_sgpio_bank *bank = to_bank(offset);
     unsigned long flags;
-    enum linkedsemi_sgpio_reg reg;
+	u32 reg;
     int rc = 0;
 
     raw_spin_lock_irqsave(&gpio->lock, flags);
 
-    reg = linkedsemi_sgpio_is_input(offset) ? reg_val : reg_rdata;
-    rc = !!(ioread32(bank_reg(gpio, bank, reg)) & GPIO_BIT(offset));
+	reg = linkedsemi_sgpio_is_input(offset) ? bank->val_regs : bank->rdata_reg;
+	rc = !!(ioread32(gpio->base + reg) & GPIO_BIT(offset));
 
     raw_spin_unlock_irqrestore(&gpio->lock, flags);
 
@@ -240,7 +186,7 @@ static int sgpio_set_value(struct gpio_chip *gc, unsigned int offset, int val)
         return -EINVAL;
 
     /* READ_DATA can lag by a frame; preserve pending writes in a shadow. */
-    addr_w = bank_reg(gpio, bank, reg_val);
+	addr_w = gpio->base + bank->val_regs;
     reg = gpio->output_shadow[GPIO_BANK(offset)];
 
     if (val)
@@ -292,7 +238,7 @@ static int linkedsemi_sgpio_set_multiple(struct gpio_chip *gc, unsigned long *ma
         if (!bank_mask[i])
             continue;
         value = (gpio->output_shadow[i] & ~bank_mask[i]) | bank_bits[i];
-        iowrite32(value, bank_reg(gpio, &linkedsemi_sgpio_banks[i], reg_val));
+		iowrite32(value, gpio->base + linkedsemi_sgpio_banks[i].val_regs);
         gpio->output_shadow[i] = value;
     }
     raw_spin_unlock_irqrestore(&gpio->lock, flags);
@@ -301,39 +247,39 @@ static int linkedsemi_sgpio_set_multiple(struct gpio_chip *gc, unsigned long *ma
 }
 
 static int linkedsemi_sgpio_get_multiple(struct gpio_chip *gc, unsigned long *mask,
-                                   unsigned long *bits)
+				       unsigned long *bits)
 {
-    struct linkedsemi_sgpio *gpio = gpiochip_get_data(gc);
-    u32 inputs[ARRAY_SIZE(linkedsemi_sgpio_banks)];
-    u32 outputs[ARRAY_SIZE(linkedsemi_sgpio_banks)];
-    unsigned long have_inputs = 0, have_outputs = 0;
-    unsigned long flags;
-    unsigned int offset, i;
-    u32 value;
+	struct linkedsemi_sgpio *gpio = gpiochip_get_data(gc);
+	u32 inputs[ARRAY_SIZE(linkedsemi_sgpio_banks)];
+	u32 outputs[ARRAY_SIZE(linkedsemi_sgpio_banks)];
+	unsigned long input_banks = 0, output_banks = 0;
+	unsigned long flags;
+	unsigned int offset, i;
+	u32 value;
 
-    raw_spin_lock_irqsave(&gpio->lock, flags);
-    for_each_set_bit(offset, mask, gc->ngpio) {
-        i = GPIO_BANK(offset);
-        if (linkedsemi_sgpio_is_input(offset)) {
-            if (!(have_inputs & BIT(i))) {
-                inputs[i] = ioread32(bank_reg(gpio,
-                                      &linkedsemi_sgpio_banks[i], reg_val));
-                have_inputs |= BIT(i);
-            }
-            value = inputs[i];
-        } else {
-            if (!(have_outputs & BIT(i))) {
-                outputs[i] = ioread32(bank_reg(gpio,
-                                       &linkedsemi_sgpio_banks[i], reg_rdata));
-                have_outputs |= BIT(i);
-            }
-            value = outputs[i];
-        }
-        __assign_bit(offset, bits, value & GPIO_BIT(offset));
-    }
-    raw_spin_unlock_irqrestore(&gpio->lock, flags);
+	/* Resolve the requested bank and direction before disabling local IRQs. */
+	for_each_set_bit(offset, mask, gc->ngpio) {
+		i = GPIO_BANK(offset);
+		if (linkedsemi_sgpio_is_input(offset))
+			__set_bit(i, &input_banks);
+		else
+			__set_bit(i, &output_banks);
+	}
 
-    return 0;
+	raw_spin_lock_irqsave(&gpio->lock, flags);
+	for_each_set_bit(i, &input_banks, gpio->nr_banks)
+		inputs[i] = ioread32(gpio->base + linkedsemi_sgpio_banks[i].val_regs);
+	for_each_set_bit(i, &output_banks, gpio->nr_banks)
+		outputs[i] = ioread32(gpio->base + linkedsemi_sgpio_banks[i].rdata_reg);
+	raw_spin_unlock_irqrestore(&gpio->lock, flags);
+
+	for_each_set_bit(offset, mask, gc->ngpio) {
+		i = GPIO_BANK(offset);
+		value = linkedsemi_sgpio_is_input(offset) ? inputs[i] : outputs[i];
+		__assign_bit(offset, bits, value & GPIO_BIT(offset));
+	}
+
+	return 0;
 }
 
 static int linkedsemi_sgpio_dir_in(struct gpio_chip *gc, unsigned int offset)
@@ -389,7 +335,7 @@ static void linkedsemi_sgpio_irq_ack(struct irq_data *d)
 
     irqd_to_linkedsemi_sgpio_data(d, &gpio, &bank, &bit, &offset);
 
-    status_addr = bank_reg(gpio, bank, reg_irq_status);
+	status_addr = gpio->base + bank->status_regs;
 
     raw_spin_lock_irqsave(&gpio->lock, flags);
 
@@ -408,7 +354,7 @@ static void linkedsemi_sgpio_irq_set_mask(struct irq_data *d, bool set)
     int offset;
 
     irqd_to_linkedsemi_sgpio_data(d, &gpio, &bank, &bit, &offset);
-    addr = bank_reg(gpio, bank, reg_irq_enable);
+	addr = gpio->base + bank->irq_regs;
 
     /* Unmasking the IRQ */
     if (set)
@@ -484,28 +430,31 @@ static int linkedsemi_sgpio_set_type(struct irq_data *d, unsigned int type)
 
     raw_spin_lock_irqsave(&gpio->lock, flags);
 
-    addr = bank_reg(gpio, bank, reg_irq_enable);
+	addr = gpio->base + bank->irq_regs;
     enabled = ioread32(addr);
     iowrite32(enabled & ~bit, addr);
 
-    addr = bank_reg(gpio, bank, reg_irq_type0);
+	addr = gpio->base + bank->irq_regs + GPIO_IRQ_TYPE0;
     reg = ioread32(addr);
     reg = (reg & ~bit) | type0;
     iowrite32(reg, addr);
 
-    addr = bank_reg(gpio, bank, reg_irq_type1);
+	addr = gpio->base + bank->irq_regs + GPIO_IRQ_TYPE1;
     reg = ioread32(addr);
     reg = (reg & ~bit) | type1;
     iowrite32(reg, addr);
 
-    addr = bank_reg(gpio, bank, reg_irq_type2);
+	addr = gpio->base + bank->irq_regs + GPIO_IRQ_TYPE2;
     reg = ioread32(addr);
     reg = (reg & ~bit) | type2;
     iowrite32(reg, addr);
 
-    /* W1C clears only this pin's stale event before restoring its mask. */
-    iowrite32(bit, bank_reg(gpio, bank, reg_irq_status));
-    iowrite32(enabled, bank_reg(gpio, bank, reg_irq_enable));
+	/* W1C clears only this pin's stale event before restoring its mask. */
+	addr = gpio->base + bank->status_regs;
+	iowrite32(bit, addr);
+	/* Flush the W1C write before restoring interrupt enables. */
+	ioread32(addr);
+	iowrite32(enabled, gpio->base + bank->irq_regs);
 
     raw_spin_unlock_irqrestore(&gpio->lock, flags);
 
@@ -528,8 +477,8 @@ static void linkedsemi_sgpio_irq_handler(struct irq_desc *desc)
         const struct linkedsemi_sgpio_bank *bank = &linkedsemi_sgpio_banks[i];
 
         pins = min_t(unsigned int, 32, data->nr_gpios - i * 32);
-        reg = ioread32(bank_reg(data, bank, reg_irq_status)) &
-              ioread32(bank_reg(data, bank, reg_irq_enable)) &
+		reg = ioread32(data->base + bank->status_regs) &
+			  ioread32(data->base + bank->irq_regs) &
               GENMASK(pins - 1, 0);
 
         for_each_set_bit(p, &reg, pins)
@@ -577,9 +526,9 @@ static int linkedsemi_sgpio_setup_irqs(struct linkedsemi_sgpio *gpio,
     for (i = 0; i < ARRAY_SIZE(linkedsemi_sgpio_banks); i++) {
         bank =  &linkedsemi_sgpio_banks[i];
         /* disable irq enable bits */
-        iowrite32(0x00000000, bank_reg(gpio, bank, reg_irq_enable));
+		iowrite32(0x00000000, gpio->base + bank->irq_regs);
         /* clear status bits */
-        iowrite32(0xffffffff, bank_reg(gpio, bank, reg_irq_status));
+		iowrite32(0xffffffff, gpio->base + bank->status_regs);
     }
     irq = &gpio->chip.irq;
     gpio_irq_chip_set_chip(irq, &linkedsemi_sgpio_irq_chip);
@@ -594,63 +543,62 @@ static int linkedsemi_sgpio_setup_irqs(struct linkedsemi_sgpio *gpio,
     for (i = 0; i < ARRAY_SIZE(linkedsemi_sgpio_banks); i++) {
         bank = &linkedsemi_sgpio_banks[i];
         /* set falling or level-low irq */
-        iowrite32(0x00000000, bank_reg(gpio, bank, reg_irq_type0));
+		iowrite32(0x00000000, gpio->base + bank->irq_regs + GPIO_IRQ_TYPE0);
         /* trigger type is edge */
-        iowrite32(0x00000000, bank_reg(gpio, bank, reg_irq_type1));
+		iowrite32(0x00000000, gpio->base + bank->irq_regs + GPIO_IRQ_TYPE1);
         /* single edge trigger */
-        iowrite32(0x00000000, bank_reg(gpio, bank, reg_irq_type2));
-        iowrite32(0x00000000, bank_reg(gpio, bank, reg_val));
+		iowrite32(0x00000000, gpio->base + bank->irq_regs + GPIO_IRQ_TYPE2);
+		iowrite32(0x00000000, gpio->base + bank->val_regs);
         gpio->output_shadow[i] = 0;
     }
     return 0;
 }
 
 static int linkedsemi_sgpio_reset_tolerance(struct gpio_chip *chip,
-                    unsigned int offset, bool enable)
+					   unsigned int offset, bool persist)
 {
-    struct linkedsemi_sgpio *gpio = gpiochip_get_data(chip);
-    unsigned long flags;
-    void __iomem *reg;
-    u32 val;
+	struct linkedsemi_sgpio *gpio = gpiochip_get_data(chip);
+	unsigned long flags;
+	void __iomem *reg;
+	u32 val;
 
-    reg = bank_reg(gpio, to_bank(offset), reg_tolerance);
+	reg = gpio->base + to_bank(offset)->tolerance_regs;
 
-    raw_spin_lock_irqsave(&gpio->lock, flags);
+	raw_spin_lock_irqsave(&gpio->lock, flags);
 
-    val = readl(reg);
+	val = readl(reg);
+	/* WDT_REST set makes the output register follow watchdog reset. */
+	if (persist)
+		val &= ~GPIO_BIT(offset);
+	else
+		val |= GPIO_BIT(offset);
+	writel(val, reg);
 
-    if (enable)
-        val |= GPIO_BIT(offset);
-    else
-        val &= ~GPIO_BIT(offset);
+	raw_spin_unlock_irqrestore(&gpio->lock, flags);
 
-    writel(val, reg);
-
-    raw_spin_unlock_irqrestore(&gpio->lock, flags);
-
-    return 0;
+	return 0;
 }
 
 static int linkedsemi_sgpio_set_config(struct gpio_chip *chip, unsigned int offset,
-                   unsigned long config)
+				   unsigned long config)
 {
-    unsigned long param = pinconf_to_config_param(config);
-    u32 arg = pinconf_to_config_argument(config);
+	struct linkedsemi_sgpio *gpio = gpiochip_get_data(chip);
+	unsigned long param = pinconf_to_config_param(config);
+	u32 arg = pinconf_to_config_argument(config);
 
-    /* Input requests also ask gpiolib for this optional output setting. */
-    if (param == PIN_CONFIG_PERSIST_STATE && !linkedsemi_sgpio_is_input(offset))
-        return linkedsemi_sgpio_reset_tolerance(chip, offset, arg);
+	/* Input requests also ask gpiolib for this optional output setting. */
+	if (param == PIN_CONFIG_PERSIST_STATE && !linkedsemi_sgpio_is_input(offset))
+		return linkedsemi_sgpio_reset_tolerance(chip, offset, arg);
 
-    return -ENOTSUPP;
+	/* Keep unsupported pinconf requests visible through dynamic debug. */
+	dev_dbg(gpio->dev, "unsupported pinconf param %lu at GPIO offset %u\n",
+		param, offset);
+	return -ENOTSUPP;
 }
 
-static const struct linkedsemi_sgpio_pdata raptor_sgpiom_pdata = {
-    .pin_mask = GENMASK(10, 5),
-};
-
 static const struct of_device_id linkedsemi_sgpio_of_table[] = {
-    { .compatible = "linkedsemi,sgpiom", .data = &raptor_sgpiom_pdata, },
-    {}
+	{ .compatible = "linkedsemi,ls2010-sgpiom" },
+	{}
 };
 
 MODULE_DEVICE_TABLE(of, linkedsemi_sgpio_of_table);
@@ -697,44 +645,56 @@ static int linkedsemi_sgpio_write_config(struct linkedsemi_sgpio *gpio, u32 conf
 
 static void linkedsemi_sgpio_stop(void *data)
 {
-    struct linkedsemi_sgpio *gpio = data;
-    unsigned int i;
+	struct linkedsemi_sgpio *gpio = data;
+	unsigned int i;
 
-    for (i = 0; i < ARRAY_SIZE(linkedsemi_sgpio_banks); i++)
-        iowrite32(0, bank_reg(gpio, &linkedsemi_sgpio_banks[i], reg_irq_enable));
-    iowrite32(gpio->config & ~LINKEDSEMI_SGPIO_ENABLE,
-              gpio->base + LINKEDSEMI_SGPIO_CTRL);
+	for (i = 0; i < ARRAY_SIZE(linkedsemi_sgpio_banks); i++)
+		iowrite32(0, gpio->base + linkedsemi_sgpio_banks[i].irq_regs);
+	iowrite32(gpio->config & ~LINKEDSEMI_SGPIO_ENABLE,
+		  gpio->base + LINKEDSEMI_SGPIO_CTRL);
 }
 
 static ssize_t linkedsemi_sgpio_registers_show(struct device *dev,
-                                        struct device_attribute *attr, char *buf)
+					      struct device_attribute *attr, char *buf)
 {
-    struct linkedsemi_sgpio *gpio = dev_get_drvdata(dev);
-    unsigned long flags;
-    unsigned int i;
-    ssize_t len;
+	struct linkedsemi_sgpio *gpio = dev_get_drvdata(dev);
+	struct {
+		u32 in, read_data, shadow, en, type0, type1, type2, status;
+	} snapshot[ARRAY_SIZE(linkedsemi_sgpio_banks)];
+	unsigned long flags;
+	unsigned int i;
+	ssize_t len;
+	u32 config;
 
-    raw_spin_lock_irqsave(&gpio->lock, flags);
-    len = sysfs_emit(buf,
-                    "CONFG=%#010x serial_bits=%u input_hz=%u layout=linkedsemi-fpga config_offset=%#x\n",
-                    ioread32(gpio->base + LINKEDSEMI_SGPIO_CTRL), gpio->nr_gpios,
-                    gpio->input_hz, LINKEDSEMI_SGPIO_CTRL);
-    for (i = 0; i < gpio->nr_banks; i++) {
-        const struct linkedsemi_sgpio_bank *bank = &linkedsemi_sgpio_banks[i];
+	/* Capture hardware values and the write shadow before formatting. */
+	raw_spin_lock_irqsave(&gpio->lock, flags);
+	config = ioread32(gpio->base + LINKEDSEMI_SGPIO_CTRL);
+	for (i = 0; i < gpio->nr_banks; i++) {
+		const struct linkedsemi_sgpio_bank *bank = &linkedsemi_sgpio_banks[i];
+		void __iomem *irq = gpio->base + bank->irq_regs;
 
-        len += sysfs_emit_at(buf, len,
-                            "bank%u IN=%#010x READ_DATA=%#010x SHADOW=%#010x EN=%#010x TYPE=%#010x/%#010x/%#010x STATUS=%#010x\n",
-                            i, ioread32(bank_reg(gpio, bank, reg_val)),
-                            ioread32(bank_reg(gpio, bank, reg_rdata)),
-                            gpio->output_shadow[i],
-                            ioread32(bank_reg(gpio, bank, reg_irq_enable)),
-                            ioread32(bank_reg(gpio, bank, reg_irq_type0)),
-                            ioread32(bank_reg(gpio, bank, reg_irq_type1)),
-                            ioread32(bank_reg(gpio, bank, reg_irq_type2)),
-                            ioread32(bank_reg(gpio, bank, reg_irq_status)));
-    }
-    raw_spin_unlock_irqrestore(&gpio->lock, flags);
-    return len;
+		snapshot[i].in = ioread32(gpio->base + bank->val_regs);
+		snapshot[i].read_data = ioread32(gpio->base + bank->rdata_reg);
+		snapshot[i].shadow = gpio->output_shadow[i];
+		snapshot[i].en = ioread32(irq);
+		snapshot[i].type0 = ioread32(irq + GPIO_IRQ_TYPE0);
+		snapshot[i].type1 = ioread32(irq + GPIO_IRQ_TYPE1);
+		snapshot[i].type2 = ioread32(irq + GPIO_IRQ_TYPE2);
+		snapshot[i].status = ioread32(gpio->base + bank->status_regs);
+	}
+	raw_spin_unlock_irqrestore(&gpio->lock, flags);
+
+	len = sysfs_emit(buf,
+			 "CONFG=%#010x serial_bits=%u input_hz=%u layout=linkedsemi-fpga config_offset=%#x\n",
+			 config, gpio->nr_gpios, gpio->input_hz, LINKEDSEMI_SGPIO_CTRL);
+	for (i = 0; i < gpio->nr_banks; i++)
+		len += sysfs_emit_at(buf, len,
+				     "bank%u IN=%#010x READ_DATA=%#010x SHADOW=%#010x EN=%#010x TYPE=%#010x/%#010x/%#010x STATUS=%#010x\n",
+				     i, snapshot[i].in, snapshot[i].read_data,
+				     snapshot[i].shadow, snapshot[i].en, snapshot[i].type0,
+				     snapshot[i].type1, snapshot[i].type2, snapshot[i].status);
+
+	return len;
 }
 static DEVICE_ATTR(registers, 0444, linkedsemi_sgpio_registers_show, NULL);
 
@@ -744,13 +704,28 @@ static struct attribute *linkedsemi_sgpio_attrs[] = {
 };
 ATTRIBUTE_GROUPS(linkedsemi_sgpio);
 
+static int linkedsemi_sgpio_input(struct device *dev, u32 *hz)
+{
+	struct clk *pclk;
+	unsigned long rate;
+
+	/* The LS2010 device tree supplies the controller's named APB clock. */
+	pclk = devm_clk_get_enabled(dev, "apb");
+	if (IS_ERR(pclk))
+		return dev_err_probe(dev, PTR_ERR(pclk), "cannot enable input clock\n");
+
+	rate = clk_get_rate(pclk);
+	if (!rate || rate > U32_MAX)
+		return dev_err_probe(dev, -ERANGE, "invalid APB rate\n");
+	*hz = rate;
+	return 0;
+}
+
 static int linkedsemi_sgpio_probe(struct platform_device *pdev)
 {
-    u32 nr_gpios, sgpio_freq, sgpio_clk_div, gpio_cnt_regval, pin_mask;
-    const struct linkedsemi_sgpio_pdata *pdata;
+	u32 nr_gpios, sgpio_freq, sgpio_clk_div, gpio_cnt_regval;
     struct linkedsemi_sgpio *gpio;
     struct resource *resource;
-    unsigned long apb_freq;
     u32 config, readback;
     u32 input_hz;
     int rc;
@@ -765,10 +740,6 @@ static int linkedsemi_sgpio_probe(struct platform_device *pdev)
         return PTR_ERR(gpio->base);
 
     gpio->dev = &pdev->dev;
-    pdata = device_get_match_data(&pdev->dev);
-    if (!pdata)
-        return -EINVAL;
-    pin_mask = pdata->pin_mask;
 
     rc = device_property_read_u32(&pdev->dev, "ngpios", &nr_gpios);
     if (rc < 0) {
@@ -779,21 +750,9 @@ static int linkedsemi_sgpio_probe(struct platform_device *pdev)
             nr_gpios);
         return -EINVAL;
     }
-    gpio->pclk = devm_clk_get_enabled(&pdev->dev, NULL);
-    if (IS_ERR(gpio->pclk)) {
-        dev_err(&pdev->dev, "devm_clk_get failed\n");
-        return PTR_ERR(gpio->pclk);
-    }
-    apb_freq = clk_get_rate(gpio->pclk);
-    if (device_property_present(&pdev->dev, "clock-frequency")) {
-        rc = device_property_read_u32(&pdev->dev, "clock-frequency", &input_hz);
-        if (rc || !input_hz)
-            return dev_err_probe(&pdev->dev, -EINVAL, "Invalid core clock\n");
-    } else {
-        if (!apb_freq || apb_freq > U32_MAX)
-            return dev_err_probe(&pdev->dev, -EINVAL, "Invalid input clock\n");
-        input_hz = apb_freq;
-    }
+	rc = linkedsemi_sgpio_input(&pdev->dev, &input_hz);
+	if (rc)
+		return rc;
 
     /*
      * From the datasheet,
@@ -810,7 +769,9 @@ static int linkedsemi_sgpio_probe(struct platform_device *pdev)
     rc = linkedsemi_sgpio_calc_div(input_hz, sgpio_freq, &sgpio_clk_div);
     if (rc)
         return dev_err_probe(&pdev->dev, rc, "Invalid bus-frequency\n");
-    gpio_cnt_regval = ((nr_gpios / 8) << LINKEDSEMI_SGPIO_PINS_SHIFT) & pin_mask;
+
+	/* CONFG encodes frame length in groups of eight serial bits. */
+	gpio_cnt_regval = FIELD_PREP(LINKEDSEMI_SGPIO_PINS_MASK, nr_gpios / 8);
     config = FIELD_PREP(LINKEDSEMI_SGPIO_CLK_DIV_MASK, sgpio_clk_div) |
              gpio_cnt_regval | LINKEDSEMI_SGPIO_ENABLE;
     /* Preserve the original open-drain default; opt into DO push-pull. */
@@ -827,24 +788,20 @@ static int linkedsemi_sgpio_probe(struct platform_device *pdev)
 
     raw_spin_lock_init(&gpio->lock);
     platform_set_drvdata(pdev, gpio);
-    rc = linkedsemi_sgpio_write_config(gpio, config & ~LINKEDSEMI_SGPIO_ENABLE, &readback);
-    if (rc) {
-        iowrite32(0, gpio->base + LINKEDSEMI_SGPIO_CTRL);
-        return dev_err_probe(&pdev->dev, rc, "CONFG readback %#010x\n", readback);
-    }
-    rc = devm_add_action_or_reset(&pdev->dev, linkedsemi_sgpio_stop, gpio);
-    if (rc)
-        return rc;
+	/* Mask bank IRQs and stop the controller even if the first write fails. */
+	rc = devm_add_action_or_reset(&pdev->dev, linkedsemi_sgpio_stop, gpio);
+	if (rc)
+		return rc;
+	rc = linkedsemi_sgpio_write_config(gpio, config & ~LINKEDSEMI_SGPIO_ENABLE, &readback);
+	if (rc)
+		return dev_err_probe(&pdev->dev, rc, "CONFG readback %#010x\n", readback);
 
     gpio->chip.owner = THIS_MODULE;
     gpio->chip.parent = &pdev->dev;
     gpio->chip.ngpio = nr_gpios * 2;
-    gpio->chip.init_valid_mask = linkedsemi_sgpio_init_valid_mask;
     gpio->chip.direction_input = linkedsemi_sgpio_dir_in;
     gpio->chip.direction_output = linkedsemi_sgpio_dir_out;
     gpio->chip.get_direction = linkedsemi_sgpio_get_direction;
-    gpio->chip.request = NULL;
-    gpio->chip.free = NULL;
     gpio->chip.get = linkedsemi_sgpio_get;
     gpio->chip.get_multiple = linkedsemi_sgpio_get_multiple;
     gpio->chip.set = linkedsemi_sgpio_set;

@@ -211,6 +211,13 @@
 		clock-frequency = <400000000>;
 	};
 
+	sgpio_clk: sgpio-clock {
+		compatible = "fixed-clock";
+		#clock-cells = <0>;
+		/* CPU0 APB_SYS1 input configured by boot firmware (BPLL / 1). */
+		clock-frequency = <333333333>;
+	};
+
 	i3c_clk: i3c-clock {
 		compatible = "fixed-clock";
 		#clock-cells = <0>;
@@ -670,6 +677,34 @@
 			pinctrl-0 = <&peci_default>;
 			cmd-timeout-ms = <1000>;
 			clock-frequency = <1000000>; /* PECI target bit rate */
+			status = "disabled";
+		};
+
+		sgpiom0: gpio@4200c000 {
+			compatible = "linkedsemi,ls2010-sgpiom";
+			reg = <0x0 0x4200c000 0x0 0x1000>;
+			interrupts = <7 4>;
+			clocks = <&sgpio_clk>;
+			clock-names = "apb";
+			gpio-controller;
+			#gpio-cells = <2>;
+			interrupt-controller;
+			#interrupt-cells = <2>;
+			#address-cells = <0>;
+			status = "disabled";
+		};
+
+		sgpiom1: gpio@4200d000 {
+			compatible = "linkedsemi,ls2010-sgpiom";
+			reg = <0x0 0x4200d000 0x0 0x1000>;
+			interrupts = <6 4>;
+			clocks = <&sgpio_clk>;
+			clock-names = "apb";
+			gpio-controller;
+			#gpio-cells = <2>;
+			interrupt-controller;
+			#interrupt-cells = <2>;
+			#address-cells = <0>;
 			status = "disabled";
 		};
 
