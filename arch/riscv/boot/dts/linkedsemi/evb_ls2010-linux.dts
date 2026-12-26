@@ -84,6 +84,9 @@
 	linkedsemi,sclh-ns = <100>;
 };
 
+&ahb_dma { status = "okay"; };
+&axi_dma { status = "okay"; };
+
 &vusb_pcie0 { status = "okay"; };
 /* I3C0: L0/L1 (HVI3C, 3.3V) loopback target */
 &sgmii0 { status = "okay"; };
@@ -91,6 +94,7 @@
 // &emmc { status = "okay"; };
 // &vhub0 { status = "okay"; };
 // &usb20 { status = "okay"; };
+// &usb21 { status = "okay"; };
 &jtag_master { status = "okay"; };
 /* J51 connects the EVB's nominal 1.8 V external ADC references. */
 &adc0 {
