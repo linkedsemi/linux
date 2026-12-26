@@ -1074,6 +1074,21 @@
 			status = "disabled";
 		};
 
+		pcie1_mctp: pcie-mctp@1 {
+			compatible = "linkedsemi,ls-pcie-mctp";
+			/* pcie1 上没有 vusb，写通道 0 空闲，直接用。 */
+			dmas = <&pcie1_dma 0>;
+			dma-names = "tx";
+			syscon-rx = <&pipe_syscon 0xc24>;
+			syscon-bdf = <&pipe_syscon 0xc74>;
+			msgd-inbound = <&pcie1_atu 16 1>;
+			msgd-outbound = <&pcie1_atu 16 0>;
+			/* Use the last 4KB of the 64-bit address space for MSGD */
+			msgd-tx-addr = <0xffffffff 0xfffff000>;
+			interrupts = <201 4>;
+			status = "disabled";
+		};
+
 		fwqspi: spi@61000000 {
 			compatible = "linkedsemi,dwc-ssi-1.01a";
 			reg = <0x0 0x61000000 0x0 0x10000>;
