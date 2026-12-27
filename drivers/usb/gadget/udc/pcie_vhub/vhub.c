@@ -27,7 +27,7 @@ static struct usb_device_descriptor device_desc = {
     .bNumConfigurations = 0x01
 };
 
-struct usb_qualifier_descriptor vhub_dev_qualifier = {
+static struct usb_qualifier_descriptor vhub_dev_qualifier = {
     .bLength = 10,                 /* 描述符长度 */
     .bDescriptorType = 6,          /* DEVICE_QUALIFIER */
     .bcdUSB = 0x0200,              /* USB 2.0 */
