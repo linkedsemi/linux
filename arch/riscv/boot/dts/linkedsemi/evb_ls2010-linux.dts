@@ -126,6 +126,8 @@
 };
 &pcie0_dma { status = "okay"; };
 &pcie1_dma { status = "okay"; };
+// &pcie0_mctp { status = "okay"; };
+// &pcie1_mctp { status = "okay"; };
 // &ls_mmbi { status = "okay"; };
 &peci0 { status = "okay"; };
 &trng0 { status = "okay"; };

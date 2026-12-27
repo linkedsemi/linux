@@ -7,6 +7,9 @@ menu "Linkedsemi SoC drivers"
 config MCTP_PCIE_LINKEDSEMI
 	tristate "MCTP over PCIe VDM transport for Linkedsemi LS2010"
 	depends on PCIE_HELPER_LINKEDSEMI
+	# linkedsemi-pcie-mctp 直接调用 mctp-pcie-vdm 导出的符号：
+	# 必须保证两者同为 built-in 或同为 module，否则内建侧链接失败。
+	depends on MCTP_TRANSPORT_PCIE_VDM
 	help
 	  MCTP transport over PCIe vendor-defined messages for the
 	  Linkedsemi LS2010. It uses the PCIe DMA and ATU helper
