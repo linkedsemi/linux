@@ -115,12 +115,15 @@ static void dwc_desc_put(struct dw_dma_chan *dwc, struct dw_desc *desc)
 static void dwc_initialize(struct dw_dma_chan *dwc)
 {
 	struct dw_dma *dw = to_dw_dma(dwc->chan.device);
+	unsigned long flags;
 
 	dw->initialize_chan(dwc);
 
 	/* Enable interrupts */
+	spin_lock_irqsave(&dw->lock, flags);
 	channel_set_bit(dw, MASK.XFER, dwc->mask);
 	channel_set_bit(dw, MASK.ERROR, dwc->mask);
+	spin_unlock_irqrestore(&dw->lock, flags);
 }
 
 /*----------------------------------------------------------------------*/
@@ -468,6 +471,7 @@ static void dw_dma_tasklet(struct tasklet_struct *t)
 	u32 status_xfer;
 	u32 status_err;
 	unsigned int i;
+	unsigned long flags;
 
 	status_xfer = dma_readl(dw, RAW.XFER);
 	status_err = dma_readl(dw, RAW.ERROR);
@@ -485,29 +489,37 @@ static void dw_dma_tasklet(struct tasklet_struct *t)
 	}
 
 	/* Re-enable interrupts */
+	spin_lock_irqsave(&dw->lock, flags);
 	channel_set_bit(dw, MASK.XFER, dw->all_chan_mask);
 	channel_set_bit(dw, MASK.ERROR, dw->all_chan_mask);
+	spin_unlock_irqrestore(&dw->lock, flags);
 }
 
 static irqreturn_t dw_dma_interrupt(int irq, void *dev_id)
 {
 	struct dw_dma *dw = dev_id;
+	unsigned long flags;
 	u32 status;
 
 	/* Check if we have any interrupt from the DMAC which is not in use */
 	if (!dw->in_use)
 		return IRQ_NONE;
 
+	spin_lock_irqsave(&dw->lock, flags);
 	status = dma_readl(dw, STATUS_INT);
 	dev_vdbg(dw->dma.dev, "%s: status=0x%x\n", __func__, status);
 
 	/* Check if we have any interrupt from the DMAC */
-	if (!status)
+	if (!status) {
+		spin_unlock_irqrestore(&dw->lock, flags);
 		return IRQ_NONE;
+	}
 
 	/*
 	 * Just disable the interrupts. We'll turn them back on in the
-	 * softirq handler.
+	 * softirq handler. Mask updates are serialized with the tasklet
+	 * and with dwc_initialize() so the re-check below only sees
+	 * interrupts that arrived while the masks were still enabled.
 	 */
 	channel_clear_bit(dw, MASK.XFER, dw->all_chan_mask);
 	channel_clear_bit(dw, MASK.BLOCK, dw->all_chan_mask);
@@ -526,6 +538,7 @@ static irqreturn_t dw_dma_interrupt(int irq, void *dev_id)
 		channel_clear_bit(dw, MASK.DST_TRAN, (1 << 8) - 1);
 		channel_clear_bit(dw, MASK.ERROR, (1 << 8) - 1);
 	}
+	spin_unlock_irqrestore(&dw->lock, flags);
 
 	tasklet_schedule(&dw->tasklet);
 
