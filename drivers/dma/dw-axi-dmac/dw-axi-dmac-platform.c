@@ -124,38 +124,50 @@ static inline void axi_chan_config_write(struct axi_dma_chan *chan,
 
 static inline void axi_dma_disable(struct axi_dma_chip *chip)
 {
+	unsigned long flags;
 	u32 val;
 
+	spin_lock_irqsave(&chip->dw->cfg_lock, flags);
 	val = axi_dma_ioread32(chip, DMAC_CFG);
 	val &= ~DMAC_EN_MASK;
 	axi_dma_iowrite32(chip, DMAC_CFG, val);
+	spin_unlock_irqrestore(&chip->dw->cfg_lock, flags);
 }
 
 static inline void axi_dma_enable(struct axi_dma_chip *chip)
 {
+	unsigned long flags;
 	u32 val;
 
+	spin_lock_irqsave(&chip->dw->cfg_lock, flags);
 	val = axi_dma_ioread32(chip, DMAC_CFG);
 	val |= DMAC_EN_MASK;
 	axi_dma_iowrite32(chip, DMAC_CFG, val);
+	spin_unlock_irqrestore(&chip->dw->cfg_lock, flags);
 }
 
 static inline void axi_dma_irq_disable(struct axi_dma_chip *chip)
 {
+	unsigned long flags;
 	u32 val;
 
+	spin_lock_irqsave(&chip->dw->cfg_lock, flags);
 	val = axi_dma_ioread32(chip, DMAC_CFG);
 	val &= ~INT_EN_MASK;
 	axi_dma_iowrite32(chip, DMAC_CFG, val);
+	spin_unlock_irqrestore(&chip->dw->cfg_lock, flags);
 }
 
 static inline void axi_dma_irq_enable(struct axi_dma_chip *chip)
 {
+	unsigned long flags;
 	u32 val;
 
+	spin_lock_irqsave(&chip->dw->cfg_lock, flags);
 	val = axi_dma_ioread32(chip, DMAC_CFG);
 	val |= INT_EN_MASK;
 	axi_dma_iowrite32(chip, DMAC_CFG, val);
+	spin_unlock_irqrestore(&chip->dw->cfg_lock, flags);
 }
 
 static inline void axi_chan_irq_disable(struct axi_dma_chan *chan, u32 irq_mask)
@@ -844,7 +856,6 @@ dw_axi_dma_chan_prep_slave_sg(struct dma_chan *dchan, struct scatterlist *sgl,
 	struct axi_dma_chan *chan = dchan_to_axi_dma_chan(dchan);
 	struct axi_dma_hw_desc *hw_desc = NULL;
 	struct axi_dma_desc *desc = NULL;
-	u32 num_segments, segment_len;
 	unsigned int loop = 0;
 	struct scatterlist *sg;
 	size_t axi_block_len;
@@ -879,19 +890,26 @@ dw_axi_dma_chan_prep_slave_sg(struct dma_chan *dchan, struct scatterlist *sgl,
 	for_each_sg(sgl, sg, sg_len, i) {
 		mem = sg_dma_address(sg);
 		len = sg_dma_len(sg);
-		num_segments = DIV_ROUND_UP(sg_dma_len(sg), axi_block_len);
-		segment_len = DIV_ROUND_UP(sg_dma_len(sg), num_segments);
+		/*
+		 * Split the segment into chunks of at most axi_block_len,
+		 * with a shorter last chunk. The previous rounding-based
+		 * loop could iterate fewer times than the num_sgs counted
+		 * above (e.g. len = 2049 with a 2048-byte block), leaving
+		 * uninitialised descriptors whose lli is NULL.
+		 */
+		while (len) {
+			u32 seg_len = min_t(u32, len, axi_block_len);
 
-		do {
 			hw_desc = &desc->hw_desc[loop++];
-			status = dw_axi_dma_set_hw_desc(chan, hw_desc, mem, segment_len);
+			status = dw_axi_dma_set_hw_desc(chan, hw_desc, mem,
+							seg_len);
 			if (status < 0)
 				goto err_desc_get;
 
 			desc->length += hw_desc->len;
-			len -= segment_len;
-			mem += segment_len;
-		} while (len >= segment_len);
+			len -= seg_len;
+			mem += seg_len;
+		}
 	}
 
 	/* Set end-of-link to the last link descriptor of list */
@@ -1049,7 +1067,7 @@ static void axi_chan_dump_lli(struct axi_dma_chan *chan,
 static void axi_chan_list_dump_lli(struct axi_dma_chan *chan,
 				   struct axi_dma_desc *desc_head)
 {
-	int count = atomic_read(&chan->descs_allocated);
+	int count = desc_head->nr_hw_descs;
 	int i;
 
 	for (i = 0; i < count; i++)
@@ -1092,7 +1110,6 @@ out:
 
 static void axi_chan_block_xfer_complete(struct axi_dma_chan *chan)
 {
-	int count = atomic_read(&chan->descs_allocated);
 	struct axi_dma_hw_desc *hw_desc;
 	struct axi_dma_desc *desc;
 	struct virt_dma_desc *vd;
@@ -1119,7 +1136,7 @@ static void axi_chan_block_xfer_complete(struct axi_dma_chan *chan)
 		desc = vd_to_axi_desc(vd);
 		if (desc) {
 			llp = lo_hi_readq(chan->chan_regs + CH_LLP);
-			for (i = 0; i < count; i++) {
+			for (i = 0; i < desc->nr_hw_descs; i++) {
 				hw_desc = &desc->hw_desc[i];
 				if (hw_desc->llp == llp) {
 					axi_chan_irq_clear(chan, hw_desc->lli->status_lo);
@@ -1482,6 +1499,7 @@ static int dw_probe(struct platform_device *pdev)
 		return -ENOMEM;
 
 	chip->dw = dw;
+	spin_lock_init(&dw->cfg_lock);
 	chip->dev = &pdev->dev;
 	chip->dw->hdata = hdata;
 

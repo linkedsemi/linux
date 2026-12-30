@@ -317,6 +317,16 @@ struct dw_dma {
 	struct dma_pool		*desc_pool;
 	struct tasklet_struct	tasklet;
 
+	/*
+	 * Serializes mask-register updates and the handler's status
+	 * re-check. Interrupt mask bits are re-enabled from the tasklet
+	 * and from dwc_initialize() (thread context, per descriptor) while
+	 * dw_dma_interrupt() clears them and then re-reads STATUS_INT; a
+	 * concurrent re-enable makes the re-read non-zero and trips the
+	 * "Unexpected interrupts pending" diagnostic.
+	 */
+	spinlock_t		lock;
+
 	/* channels */
 	struct dw_dma_chan	*chan;
 	u8			all_chan_mask;

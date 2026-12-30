@@ -120,6 +120,8 @@ int dw_dma_probe(struct dw_dma_chip *chip)
 	if (!dw)
 		return -ENOMEM;
 
+	spin_lock_init(&dw->lock);
+
 	/* Channel operations */
 	dw->initialize_chan = dw_dma_initialize_chan;
 	dw->suspend_chan = dw_dma_suspend_chan;

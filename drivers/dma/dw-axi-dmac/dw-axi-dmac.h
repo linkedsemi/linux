@@ -59,6 +59,16 @@ struct dw_axi_dma {
 	struct dw_axi_dma_hcfg	*hdata;
 	struct device_dma_parameters	dma_parms;
 
+	/*
+	 * Serializes the read-modify-write sequences on DMAC_CFG
+	 * (DMAC_EN / INT_EN). The interrupt handler's disable/enable and
+	 * the transfer-start path's enable are issued from different CPUs;
+	 * without this lock a stale write-back can permanently clear
+	 * INT_EN (observed with QEMU TCG, whose vCPU scheduling widens the
+	 * read-to-write window far beyond real-hardware timings).
+	 */
+	spinlock_t		cfg_lock;
+
 	/* channels */
 	struct axi_dma_chan	*chan;
 };
