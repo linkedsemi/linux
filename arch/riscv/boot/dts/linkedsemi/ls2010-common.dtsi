@@ -1083,10 +1083,6 @@
 
 		pcie0_mctp: pcie-mctp@0 {
 			compatible = "linkedsemi,ls-pcie-mctp";
-			/*
-			 * 写通道 0 已被 pcie_vusb0 的 "tx" 独占（dma_get_slave_channel
-			 * 不允许共享），MCTP 的 tx 改用写通道 1。
-			 */
 			dmas = <&pcie0_dma 1>;
 			dma-names = "tx";
 			syscon-rx = <&pipe_syscon 0xbac>;
@@ -1135,7 +1131,7 @@
 			compatible = "linkedsemi,ls-pcie-vusb";
 			reg = <0x0 0x96013000 0x0 0x1000>;
 			interrupts = <178 4>;
-			dmas = <&pcie1_dma 1>, <&pcie1_dma 8>;
+			dmas = <&pcie1_dma 0>, <&pcie1_dma 8>;
 			dma-names = "tx", "rx";
 			msi-addr-syscon = <&ddr_sys_cfg 0x54>;
 			msi-data-syscon = <&ddr_sys_cfg 0x50>;
@@ -1148,8 +1144,7 @@
 
 		pcie1_mctp: pcie-mctp@1 {
 			compatible = "linkedsemi,ls-pcie-mctp";
-			/* pcie_vusb1 占写通道 1 和读通道 8，写通道 0 空闲，MCTP 直接用。 */
-			dmas = <&pcie1_dma 0>;
+			dmas = <&pcie1_dma 1>;
 			dma-names = "tx";
 			syscon-rx = <&pipe_syscon 0xc24>;
 			syscon-bdf = <&pipe_syscon 0xc74>;
