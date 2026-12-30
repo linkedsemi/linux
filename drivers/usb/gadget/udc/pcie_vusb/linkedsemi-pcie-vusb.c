@@ -3307,12 +3307,13 @@ static int pcie_vusb_event_dispatch(struct ls_pcie_vusb *vusb, struct ls_pcie_vu
     struct pcie_vusb_reg_info *reg_info;
 
     list_for_each_entry(reg_info, &vusb->reg_list, node) {
-        if (event->addr.reg >= reg_info->addr && 
+        if (event->addr.reg >= reg_info->addr &&
             event->addr.reg < (reg_info->addr + reg_info->size)) {
             if (event->addr.is_write)
                 reg_info->write_reg(reg_info, event->addr.reg, event->data);
             else
                 reg_info->read_reg(reg_info, event->addr.reg);
+            break;
         }
     }
 
@@ -3351,23 +3352,43 @@ static int pcie_vusb_reg_init(void __iomem *base)
 
 static int pcie_vusb_ops_init(struct ls_pcie_vusb *vusb)
 {
-    cap_reg.base = (char *)vusb->base + LS_PCOE_VUSB_XHCI_CAP_OFFSET + LS_PCIE_VUSB_CPU_WR_OFFSET;
-    op_reg.base = (char *)vusb->base + LS_PCOE_VUSB_XHCI_OP_OFFSET + LS_PCIE_VUSB_CPU_WR_OFFSET;
-    rt_reg.base = (char *)vusb->base + LS_PCOE_VUSB_XHCI_RT_OFFSET + LS_PCIE_VUSB_CPU_WR_OFFSET;
-    db_reg.base = (char *)vusb->base + LS_PCOE_VUSB_XHCI_DB_OFFSET + LS_PCIE_VUSB_CPU_WR_OFFSET;
-    et_reg.base = (char *)vusb->base + LS_PCOE_VUSB_XHCI_ET_OFFSET + LS_PCIE_VUSB_CPU_WR_OFFSET;
-    pt_reg.base = (char *)vusb->base + LS_PCOE_VUSB_XHCI_OP_OFFSET + LS_PCIE_VUSB_CPU_WR_OFFSET;
-    submit_reg.base = (char *)vusb->base + LS_PCOE_VUSB_TRANSFER + LS_PCIE_VUSB_CPU_WR_OFFSET;
-    port_update_reg.base = (char *)vusb->base + LS_PCOE_VUSB_PORT_CHANGE + LS_PCIE_VUSB_CPU_WR_OFFSET;
+    struct pcie_vusb_reg_info *regs;
 
-    pcie_vusb_reg_ops_register(vusb, &rt_reg);
-    pcie_vusb_reg_ops_register(vusb, &db_reg);
-    pcie_vusb_reg_ops_register(vusb, &pt_reg);
-    pcie_vusb_reg_ops_register(vusb, &op_reg);
-    pcie_vusb_reg_ops_register(vusb, &et_reg);
-    pcie_vusb_reg_ops_register(vusb, &cap_reg);
-    pcie_vusb_reg_ops_register(vusb, &submit_reg);
-    pcie_vusb_reg_ops_register(vusb, &port_update_reg);
+    regs = devm_kcalloc(&vusb->pdev->dev, 8, sizeof(*regs), GFP_KERNEL);
+    if (!regs)
+        return -ENOMEM;
+
+    /*
+     * regs[] order is the register hot path: rt/db/pt/op are hit most
+     * often. The dispatcher walks reg_list in registration order and
+     * breaks on the first match, so the hottest windows stay first.
+     */
+    memcpy(&regs[0], &rt_reg, sizeof(rt_reg));
+    memcpy(&regs[1], &db_reg, sizeof(db_reg));
+    memcpy(&regs[2], &pt_reg, sizeof(pt_reg));
+    memcpy(&regs[3], &op_reg, sizeof(op_reg));
+    memcpy(&regs[4], &et_reg, sizeof(et_reg));
+    memcpy(&regs[5], &cap_reg, sizeof(cap_reg));
+    memcpy(&regs[6], &submit_reg, sizeof(submit_reg));
+    memcpy(&regs[7], &port_update_reg, sizeof(port_update_reg));
+
+    regs[0].base = (char *)vusb->base + LS_PCOE_VUSB_XHCI_RT_OFFSET + LS_PCIE_VUSB_CPU_WR_OFFSET;
+    regs[1].base = (char *)vusb->base + LS_PCOE_VUSB_XHCI_DB_OFFSET + LS_PCIE_VUSB_CPU_WR_OFFSET;
+    regs[2].base = (char *)vusb->base + LS_PCOE_VUSB_XHCI_OP_OFFSET + LS_PCIE_VUSB_CPU_WR_OFFSET;
+    regs[3].base = regs[2].base;
+    regs[4].base = (char *)vusb->base + LS_PCOE_VUSB_XHCI_ET_OFFSET + LS_PCIE_VUSB_CPU_WR_OFFSET;
+    regs[5].base = (char *)vusb->base + LS_PCOE_VUSB_XHCI_CAP_OFFSET + LS_PCIE_VUSB_CPU_WR_OFFSET;
+    regs[6].base = (char *)vusb->base + LS_PCOE_VUSB_TRANSFER + LS_PCIE_VUSB_CPU_WR_OFFSET;
+    regs[7].base = (char *)vusb->base + LS_PCOE_VUSB_PORT_CHANGE + LS_PCIE_VUSB_CPU_WR_OFFSET;
+
+    pcie_vusb_reg_ops_register(vusb, &regs[0]);
+    pcie_vusb_reg_ops_register(vusb, &regs[1]);
+    pcie_vusb_reg_ops_register(vusb, &regs[2]);
+    pcie_vusb_reg_ops_register(vusb, &regs[3]);
+    pcie_vusb_reg_ops_register(vusb, &regs[4]);
+    pcie_vusb_reg_ops_register(vusb, &regs[5]);
+    pcie_vusb_reg_ops_register(vusb, &regs[6]);
+    pcie_vusb_reg_ops_register(vusb, &regs[7]);
 
     return 0;
 }

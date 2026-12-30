@@ -1084,7 +1084,7 @@
 		pcie0_mctp: pcie-mctp@0 {
 			compatible = "linkedsemi,ls-pcie-mctp";
 			/*
-			 * 写通道 0 已被 vusb_pcie0 的 "tx" 独占（dma_get_slave_channel
+			 * 写通道 0 已被 pcie_vusb0 的 "tx" 独占（dma_get_slave_channel
 			 * 不允许共享），MCTP 的 tx 改用写通道 1。
 			 */
 			dmas = <&pcie0_dma 1>;
@@ -1099,7 +1099,7 @@
 			status = "disabled";
 		};
 
-		vusb_pcie0: vusb-pcie@96012000 {
+		pcie_vusb0: pcie-vusb@96012000 {
 			compatible = "linkedsemi,ls-pcie-vusb";
 			reg = <0x0 0x96012000 0x0 0x1000>;
 			interrupts = <179 4>;
@@ -1108,7 +1108,7 @@
 			msi-addr-syscon = <&ddr_sys_cfg 0x4c>;
 			msi-data-syscon = <&ddr_sys_cfg 0x48>;
 			status = "disabled";
-			vhub: usb-vhub@0 {
+			pcie_vhub0: pcie-vhub0 {
 				compatible = "linkedsemi,ls-pcie-vhub";
 				status = "okay";
 			};
@@ -1131,9 +1131,24 @@
 			status = "disabled";
 		};
 
+		pcie_vusb1: pcie-vusb@96013000 {
+			compatible = "linkedsemi,ls-pcie-vusb";
+			reg = <0x0 0x96013000 0x0 0x1000>;
+			interrupts = <178 4>;
+			dmas = <&pcie1_dma 1>, <&pcie1_dma 8>;
+			dma-names = "tx", "rx";
+			msi-addr-syscon = <&ddr_sys_cfg 0x54>;
+			msi-data-syscon = <&ddr_sys_cfg 0x50>;
+			status = "disabled";
+			pcie_vhub1: pcie-vhub1 {
+				compatible = "linkedsemi,ls-pcie-vhub";
+				status = "okay";
+			};
+		};
+
 		pcie1_mctp: pcie-mctp@1 {
 			compatible = "linkedsemi,ls-pcie-mctp";
-			/* pcie1 上没有 vusb，写通道 0 空闲，直接用。 */
+			/* pcie_vusb1 占写通道 1 和读通道 8，写通道 0 空闲，MCTP 直接用。 */
 			dmas = <&pcie1_dma 0>;
 			dma-names = "tx";
 			syscon-rx = <&pipe_syscon 0xc24>;

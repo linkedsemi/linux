@@ -627,7 +627,10 @@ int ls_pcie_vhub_dev_init(struct ls_pcie_vhub *vhub, uint8_t port_idx)
     device_initialize(dev->udc_dev);
     dev->udc_dev->release = ls_pcie_vhub_dev_release;
     dev->udc_dev->parent = &dev->vhub->pdev->dev;
-    dev_set_name(dev->udc_dev, "pcie-vhub:p%d", port_idx);
+    /* UDC name comes from the DT node name, e.g. "pcie-vhub0:p0",
+     * to avoid collisions between multiple vhub instances.
+     */
+    dev_set_name(dev->udc_dev, "%s:p%d", dev->vhub->pdev->dev.of_node->name, port_idx);
 
     ret = device_add(dev->udc_dev);
     if (ret) {
