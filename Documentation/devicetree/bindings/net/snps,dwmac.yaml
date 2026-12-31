@@ -34,6 +34,7 @@ select:
           - snps,dwmac-5.10a
           - snps,dwmac-5.20
           - snps,dwmac-5.30a
+          - linkedsemi,dwmac-5.20
           - snps,dwxgmac
           - snps,dwxgmac-2.10
 
@@ -104,6 +105,7 @@ properties:
         - snps,dwmac-5.10a
         - snps,dwmac-5.20
         - snps,dwmac-5.30a
+        - linkedsemi,dwmac-5.20
         - snps,dwxgmac
         - snps,dwxgmac-2.10
         - sophgo,sg2042-dwmac
@@ -166,14 +168,7 @@ properties:
     items:
       - description: GMAC stmmaceth reset
       - description: AHB reset
-
-  reset-names:
-    oneOf:
-      - items:
-          - enum: [stmmaceth, ahb]
-      - items:
-          - const: stmmaceth
-          - const: ahb
+    additionalItems: true
 
   power-domains:
     maxItems: 1
@@ -656,6 +651,36 @@ allOf:
     then:
       properties:
         snps,tso: false
+  - if:
+      properties:
+        compatible:
+          contains:
+            const: linkedsemi,dwmac-5.20
+    then:
+      properties:
+        reset-names:
+          items:
+            enum:
+              - tx
+              - rx
+              - tx125
+              - rx125
+              - axi-top
+              - ahb-top
+              - pll-top
+        resets:
+          maxItems: 6
+    else:
+      properties:
+        reset-names:
+          oneOf:
+            - items:
+                - enum: [stmmaceth, ahb]
+            - items:
+                - const: stmmaceth
+                - const: ahb
+        resets:
+          maxItems: 2
 
 additionalProperties: true
 

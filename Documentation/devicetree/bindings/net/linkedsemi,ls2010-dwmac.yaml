@@ -1,0 +1,191 @@
+# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
+%YAML 1.2
+---
+$id: http://devicetree.org/schemas/net/linkedsemi,ls2010-dwmac.yaml#
+$schema: http://devicetree.org/meta-schemas/core.yaml#
+
+title: Linkedsemi LS2010 DWMAC ethernet controller
+
+description: |
+  The LS2010 integrates Synopsys DWMAC 5.20 MAC instances with Linkedsemi
+  RGMII and SGMII glue. The glue programs the RGMII interface and delay
+  registers and, for SGMII, programs the SerDes through the referenced
+  syscon blocks; MAC PCS auto-negotiation and status are managed by the
+  stmmac core interface. Clocks and resets are owned by the SoC clock
+  and reset providers. The ETH0 delay control register contains two
+  8-bit delay bytes with 7-bit tap selection and an active-low tap update
+  bit, and does not expose a separate delay lock status bit. The MAC delay
+  matrix follows phy-mode: "rgmii" enables MAC TX and RX delay, "rgmii-id"
+  disables both and uses the PHY delays, "rgmii-rxid" enables only MAC TX
+  delay, "rgmii-txid" enables only MAC RX delay, and "sgmii" selects the
+  SerDes and PCS path.
+
+  LS2010PIX User Manual V0.7 section 3.1.9.26 (page 647) defines
+  ETH_DLY_CTRL[15:0] only as eth0_cfg_dly_c with no lock or status fields,
+  and the vendor DV register header exposes only that 16-bit field, so no
+  RGMII delay lock bit exists to poll.
+
+maintainers:
+  - Linkedsemi Software <support@linkedsemi.com>
+
+allOf:
+  - $ref: snps,dwmac.yaml#
+  - if:
+      properties:
+        phy-mode:
+          const: sgmii
+    then:
+      required:
+        - linkedsemi,top-dig-sys
+        - linkedsemi,ana-pipe-sys
+        - linkedsemi,pcie2-phy-sys
+        - snps,ps-speed
+      properties:
+        snps,ps-speed:
+          enum: [10, 100, 1000]
+        clocks:
+          minItems: 6
+          maxItems: 6
+        clock-names:
+          minItems: 6
+          maxItems: 6
+        resets:
+          minItems: 6
+          maxItems: 6
+        reset-names:
+          minItems: 6
+          maxItems: 6
+    else:
+      required:
+        - linkedsemi,periph-sys
+      properties:
+        clocks:
+          minItems: 4
+          maxItems: 4
+        clock-names:
+          minItems: 4
+          maxItems: 4
+        resets:
+          minItems: 4
+          maxItems: 4
+        reset-names:
+          minItems: 4
+          maxItems: 4
+
+properties:
+  compatible:
+    const: linkedsemi,dwmac-5.20
+
+  reg:
+    maxItems: 1
+
+  interrupts:
+    maxItems: 1
+
+  interrupt-names:
+    maxItems: 1
+    items:
+      - const: macirq
+
+  clocks:
+    minItems: 4
+
+  clock-names:
+    minItems: 4
+    items:
+      enum:
+        - stmmaceth
+        - pclk
+        - tx
+        - rx
+        - tx125
+        - rx125
+
+  resets:
+    minItems: 2
+    maxItems: 6
+
+  reset-names:
+    minItems: 2
+    maxItems: 6
+    items:
+      enum:
+        - tx
+        - rx
+        - tx125
+        - rx125
+        - axi-top
+        - ahb-top
+        - pll-top
+
+  phy-mode:
+    description:
+      PHY interface mode. "sgmii" selects the SGMII SerDes and PCS path,
+      while the RGMII modes select the RGMII glue path with the MAC delay
+      enable bits configured according to the mode.
+    enum:
+      - rgmii
+      - rgmii-id
+      - rgmii-rxid
+      - rgmii-txid
+      - sgmii
+
+  linkedsemi,top-dig-sys:
+    $ref: /schemas/types.yaml#/definitions/phandle
+    description:
+      Top digital system controller register block. The DWMAC driver enables
+      the ANA PIPE and PCIe2 PHY APB gates at top_dig own-bank offset 0x20 in
+      the SGMII SerDes initialization path.
+
+  linkedsemi,periph-sys:
+    $ref: /schemas/types.yaml#/definitions/phandle
+    description:
+      Peripheral system controller register block. The RGMII glue owns
+      the ETH0 control and delay fields; the ETH0 clocks, including the RX
+      clock switch and divider, are managed by the clock provider.
+
+  linkedsemi,ana-pipe-sys:
+    $ref: /schemas/types.yaml#/definitions/phandle
+    description: Analog PIPE SerDes register block.
+
+  linkedsemi,pcie2-phy-sys:
+    $ref: /schemas/types.yaml#/definitions/phandle
+    description: PCIe2 PHY register block used by the SGMII SerDes.
+
+required:
+  - compatible
+  - reg
+  - interrupts
+  - interrupt-names
+  - phy-mode
+  - clocks
+  - clock-names
+  - resets
+  - reset-names
+
+unevaluatedProperties: false
+
+examples:
+  - |
+    #include <dt-bindings/clock/linkedsemi,ls2010-clk.h>
+    #include <dt-bindings/reset/linkedsemi,ls2010-reset.h>
+    ethernet@95000000 {
+        compatible = "linkedsemi,dwmac-5.20";
+        reg = <0x0 0x95000000 0x0 0x4000>;
+        interrupts = <101 4>;
+        interrupt-names = "macirq";
+        phy-mode = "rgmii";
+        phy-handle = <&mac0_phy0>;
+        clocks = <&clk_periph LS2010_CLK_PERIPH_ETH0_AXI>,
+                 <&clk_periph LS2010_CLK_PERIPH_ETH0_AHB>,
+                 <&clk_periph LS2010_CLK_PERIPH_ETH0_TX>,
+                 <&clk_periph LS2010_CLK_PERIPH_ETH0_RX>;
+        clock-names = "stmmaceth", "pclk", "tx", "rx";
+        resets = <&rst_periph LS2010_PERIPH_RESET_ETH0_TX>,
+                 <&rst_periph LS2010_PERIPH_RESET_ETH0_RX>,
+                 <&rst_periph LS2010_PERIPH_RESET_ETH0_AXI_TOP>,
+                 <&rst_periph LS2010_PERIPH_RESET_ETH0_AHB_TOP>;
+        reset-names = "tx", "rx", "axi-top", "ahb-top";
+        linkedsemi,periph-sys = <&periph_sys>;
+    };
+...
