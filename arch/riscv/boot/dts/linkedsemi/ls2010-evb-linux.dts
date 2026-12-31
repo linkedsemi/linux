@@ -1,0 +1,312 @@
+// SPDX-License-Identifier: (GPL-2.0 OR MIT)
+/* Copyright (c) 2026 Linkedsemi */
+/* LS2010 EVB Linux/OpenSBI device tree — Kernel only.
+ * SoC hardware comes from ls2010-common.dtsi (all nodes disabled by default).
+ * This file enables all functional nodes for the running kernel.
+ */
+
+/dts-v1/;
+
+#include "ls2010-common.dtsi"
+#include "ls2010-flash-layout.dtsi"
+
+/ {
+	model = "LinkedSemi LS2010 EVB";
+
+	chosen {
+		bootargs = "earlycon console=ttyS0,115200 norandmaps no4lvl \
+loglevel=8 ignore_loglevel ";
+		stdout-path = &uart12;
+	};
+};
+
+/* All functional nodes */
+&otp { status = "okay"; };
+&otbn { status = "okay"; };
+&uart12 { status = "okay"; };
+&pinctrl {
+	linkedsemi,console-uart = <12>;
+};
+&gpio0 {
+	status = "okay";
+
+	phy-rst-n-hog {
+		gpio-hog;
+		gpios = <250 GPIO_ACTIVE_LOW>;
+		output-low;
+		line-name = "phy_rst_n";
+	};
+};
+&fwqspi { status = "okay"; };
+&mailbox { status = "okay"; };
+&spi0 { status = "okay"; };
+&spi1 { status = "okay"; };
+&spi2 { status = "okay"; };
+&rtc0 { status = "okay"; };
+&caseopen { status = "okay"; };
+&i2c0 {
+	status = "okay";
+	mctp-controller;
+	ipmb@10 {
+		compatible = "ipmb-dev";
+		reg = <0x10>;
+		i2c-protocol;
+		status = "disabled";
+	};
+
+	ipmi-ipmb@40 {
+		compatible = "ipmi-ipmb";
+		device_type = "ipmi";
+		reg = <0x40>;
+		bmcaddr = /bits/ 8 <0x20>;
+		retry-time = <250>;
+		max-retries = <1>;
+	};
+
+	mctp@30 {
+		compatible = "mctp-i2c-controller";
+		reg = <(0x30 | I2C_OWN_SLAVE_ADDRESS)>;
+		status = "disabled";
+	};
+	eeprom@50 {
+		compatible = "atmel,24c32";
+		reg = <0x50>;
+		pagesize = <32>;
+	};
+};
+&i2c1 {
+	status = "okay";
+	eeprom@50 {
+		compatible = "atmel,24c32";
+		reg = <0x50>;
+		pagesize = <32>;
+	};
+};
+&i2c2 {
+	status = "okay";
+	eeprom@50 {
+		compatible = "atmel,24c32";
+		reg = <0x50>;
+		pagesize = <32>;
+	};
+};
+&i2c3 {
+	status = "okay";
+	eeprom@50 {
+		compatible = "atmel,24c32";
+		reg = <0x50>;
+		pagesize = <32>;
+	};
+};
+&i2c4 {
+	status = "okay";
+	eeprom@50 {
+		compatible = "atmel,24c32";
+		reg = <0x50>;
+		pagesize = <32>;
+	};
+};
+&i2c5 {
+	status = "okay";
+	eeprom@50 {
+		compatible = "atmel,24c32";
+		reg = <0x50>;
+		pagesize = <32>;
+	};
+	pmbus@58 { compatible = "pmbus"; reg = <0x58>; };
+	pmbus@59 { compatible = "pmbus"; reg = <0x59>; };
+	pmbus@5a { compatible = "pmbus"; reg = <0x5a>; };
+	pmbus@5b { compatible = "pmbus"; reg = <0x5b>; };
+};
+&i2c6 {
+	status = "okay";
+	eeprom@50 {
+		compatible = "atmel,24c32";
+		reg = <0x50>;
+		pagesize = <32>;
+	};
+};
+&i2c7 {
+	status = "disabled";
+	eeprom@50 {
+		compatible = "atmel,24c32";
+		reg = <0x50>;
+		pagesize = <32>;
+	};
+};
+&i2c8 {
+	status = "okay";
+	eeprom@50 {
+		compatible = "atmel,24c32";
+		reg = <0x50>;
+		pagesize = <32>;
+	};
+};
+&i2c9 {
+	status = "okay";
+	eeprom@50 {
+		compatible = "atmel,24c32";
+		reg = <0x50>;
+		pagesize = <32>;
+	};
+	expander@20 {
+		compatible = "nxp,pca9554";
+		reg = <0x20>;
+		gpio-controller;
+		#gpio-cells = <2>;
+	};
+};
+&i2c10 {
+	status = "okay";
+	eeprom@50 {
+		compatible = "atmel,24c32";
+		reg = <0x50>;
+		pagesize = <32>;
+	};
+};
+&i2c11 {
+	status = "okay";
+	eeprom@50 {
+		compatible = "atmel,24c32";
+		reg = <0x50>;
+		pagesize = <32>;
+	};
+};
+&i2c12 {
+	status = "okay";
+	temperature-sensor@48 {
+		compatible = "nxp,p3t1750";
+		reg = <0x48>;
+	};
+};
+&i2c13 {
+	status = "okay";
+	temperature-sensor@48 {
+		compatible = "nxp,p3t1750";
+		reg = <0x48>;
+	};
+};
+&i2c14 {
+	status = "okay";
+	temperature-sensor@48 {
+		compatible = "nxp,p3t1750";
+		reg = <0x48>;
+	};
+};
+&i2c15 {
+	status = "okay";
+	temperature-sensor@48 {
+		compatible = "nxp,p3t1750";
+		reg = <0x48>;
+	};
+};
+/* I3C0: L0/L1 (HVI3C, 3.3V) loopback target */
+&i3c0 {
+	status = "okay";
+	i3c-scl-hz = <12500000>;
+	i2c-scl-hz = <1000000>;
+	linkedsemi,sclh-ns = <100>;
+};
+
+&ahb_dma { status = "okay"; };
+&axi_dma { status = "okay"; };
+
+&pcie_vusb0 { status = "okay"; };
+&pcie_vusb1 { status = "okay"; };
+
+&sgmii0 {
+	phy-handle = <&sgmii0_phy7>;
+	status = "okay";
+
+	sgmii0_mdio: mdio {
+		compatible = "snps,dwmac-mdio";
+		#address-cells = <1>;
+		#size-cells = <0>;
+
+		sgmii0_phy7: ethernet-phy@7 {
+			compatible = "ethernet-phy-id001c.c916",
+				     "ethernet-phy-ieee802.3-c22";
+			reg = <0x7>;
+		};
+	};
+};
+&mac0 {
+	/*
+	 * EVB RTL8211F has no RXDLY strap, so PHY-side delays are off;
+	 * the MAC provides TX/RX delay.
+	 */
+	phy-mode = "rgmii";
+	phy-handle = <&mac0_phy0>;
+	status = "okay";
+
+	mac0_mdio: mdio {
+		compatible = "snps,dwmac-mdio";
+		#address-cells = <1>;
+		#size-cells = <0>;
+
+		mac0_phy0: ethernet-phy@6 {
+			compatible = "ethernet-phy-id001c.c916",
+				     "ethernet-phy-ieee802.3-c22";
+			reg = <0x6>;
+		};
+	};
+};
+// &usb30 { status = "okay"; };
+&emmc {
+	max-frequency = <50000000>;
+	status = "okay";
+};
+// &vhub0 { status = "okay"; };
+// &usb20 { status = "okay"; };
+// &usb21 { status = "okay"; };
+&jtag_master { status = "okay"; };
+/* J51 connects the EVB's nominal 1.8 V external ADC references. */
+&adc0 {
+	linkedsemi,reference = <5>;
+	linkedsemi,vref-microvolt = <1800000>;
+	linkedsemi,clk-cfg = <0>;
+	linkedsemi,channel-mask = <0xff>;
+	linkedsemi,reference-settle-us = <10000>;
+	status = "okay";
+};
+
+&adc1 {
+	linkedsemi,reference = <5>;
+	linkedsemi,vref-microvolt = <1800000>;
+	linkedsemi,clk-cfg = <0>;
+	linkedsemi,channel-mask = <0xff>;
+	linkedsemi,reference-settle-us = <10000>;
+	status = "okay";
+};
+
+&adc2 {
+	linkedsemi,reference = <5>;
+	linkedsemi,vref-microvolt = <1800000>;
+	linkedsemi,clk-cfg = <0>;
+	linkedsemi,channel-mask = <0xf>;
+	linkedsemi,temperature-syscon = <&top_dig 0x60>;
+	linkedsemi,reference-settle-us = <10000>;
+	status = "okay";
+};
+&pcie0_dma { status = "okay"; };
+&pcie1_dma { status = "okay"; };
+// &pcie0_mctp { status = "okay"; };
+// &pcie1_mctp { status = "okay"; };
+&peci0 { status = "okay"; };
+&trng0 { status = "okay"; };
+&video0 { status = "okay"; };
+/* PECI1 not brought out to any physical ball — keep disabled */
+
+&sgpiom0 {
+	ngpios = <256>;
+	bus-frequency = <10000>;
+	drive-push-pull;
+	status = "okay";
+};
+
+&sgpiom1 {
+	ngpios = <256>;
+	bus-frequency = <10000>;
+	drive-push-pull;
+	status = "okay";
+};
