@@ -1,0 +1,138 @@
+# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
+%YAML 1.2
+---
+$id: http://devicetree.org/schemas/mmc/linkedsemi,dwcmshc-sdhci.yaml#
+$schema: http://devicetree.org/meta-schemas/core.yaml#
+
+title: Linkedsemi LS2010 DWC MSHC SDHCI controller
+
+description: |
+  The LS2010 eMMC host is a Synopsys DWC MSHC SDHCI controller with
+  Linkedsemi clock, reset, pin control and PIPE glue. The host supports
+  legacy and eMMC High Speed SDR modes. SD UHS is not supported. Both the
+  25 MHz and 50 MHz SDR gears use TX clock inversion (tx_clk_inv_sel=1)
+  with zero TX delay and no RX/TX delay taps or DLL. max-frequency is a
+  desired rate up to 50 MHz; the LS2010 clock provider uses integer
+  dividers, so the actual rate is the divided parent rate and can be
+  lower than the requested rate. Board I/O voltage is fixed in hardware
+  and the controller RTL does not implement voltage control registers,
+  so the controller performs no voltage configuration.
+
+maintainers:
+  - Linkedsemi Software <support@linkedsemi.com>
+
+allOf:
+  - $ref: mmc-controller.yaml#
+  - $ref: sdhci-common.yaml#
+
+properties:
+  compatible:
+    const: linkedsemi,dwcmshc-sdhci
+
+  reg:
+    maxItems: 1
+
+  interrupts:
+    maxItems: 1
+
+  max-frequency:
+    maximum: 50000000
+    description:
+      Maximum desired eMMC clock rate. The actual rate is produced by the
+      LS2010 integer divider tree.
+
+  clocks:
+    minItems: 13
+    maxItems: 13
+
+  clock-names:
+    minItems: 13
+    maxItems: 13
+    items:
+      - const: axi
+      - const: ahb
+      - const: core
+      - const: tm
+      - const: tx
+      - const: rx
+      - const: xtal25
+      - const: cpll200
+      - const: pad
+      - const: tx_mux
+      - const: rx_mux
+      - const: core_mux
+      - const: tm_mux
+
+  resets:
+    minItems: 6
+    maxItems: 6
+
+  reset-names:
+    minItems: 6
+    maxItems: 6
+    items:
+      - const: axi
+      - const: ahb
+      - const: core
+      - const: tx
+      - const: tm
+      - const: rx
+
+  linkedsemi,pipe-sys:
+    $ref: /schemas/types.yaml#/definitions/phandle
+    description:
+      PIPE syscon containing the eMMC delay line registers. Owned
+      exclusively by the eMMC controller; periph_sys has different
+      registers at the same offsets in another domain.
+
+required:
+  - compatible
+  - reg
+  - interrupts
+  - clocks
+  - clock-names
+  - resets
+  - reset-names
+  - linkedsemi,pipe-sys
+
+unevaluatedProperties: false
+
+examples:
+  - |
+    #include <dt-bindings/clock/linkedsemi,ls2010-clk.h>
+    #include <dt-bindings/reset/linkedsemi,ls2010-reset.h>
+    mmc@92000000 {
+        compatible = "linkedsemi,dwcmshc-sdhci";
+        reg = <0x0 0x92000000 0x0 0x4000>;
+        interrupts = <60 4>;
+        clocks = <&clk_pipe LS2010_CLK_PIPE_EMMC_AXI>,
+                 <&clk_pipe LS2010_CLK_PIPE_EMMC_AHB>,
+                 <&clk_pipe LS2010_CLK_PIPE_EMMC_CORE>,
+                 <&clk_pipe LS2010_CLK_PIPE_EMMC_TM>,
+                 <&clk_pipe LS2010_CLK_PIPE_EMMC_CCLK_TX>,
+                 <&clk_pipe LS2010_CLK_PIPE_EMMC_CCLK_RX>,
+                 <&clk_xtal_25m>,
+                 <&clk_cpu0 LS2010_CLK_CPU0_CPLL_200M>,
+                 <&clk_pipe LS2010_CLK_PIPE_EMMC_PAD>,
+                 <&clk_pipe LS2010_CLK_PIPE_EMMC_TX_MUX>,
+                 <&clk_pipe LS2010_CLK_PIPE_EMMC_RX_MUX>,
+                 <&clk_pipe LS2010_CLK_PIPE_EMMC_CORE_MUX>,
+                 <&clk_pipe LS2010_CLK_PIPE_EMMC_TM_MUX>;
+        clock-names = "axi", "ahb", "core", "tm", "tx", "rx",
+                      "xtal25", "cpll200", "pad", "tx_mux",
+                      "rx_mux", "core_mux", "tm_mux";
+        resets = <&rst_pipe LS2010_PIPE_RESET_AXI_TOP>,
+                 <&rst_pipe LS2010_PIPE_RESET_AHB_TOP>,
+                 <&rst_pipe LS2010_PIPE_RESET_EMMC_CORE>,
+                 <&rst_pipe LS2010_PIPE_RESET_EMMC_TX>,
+                 <&rst_pipe LS2010_PIPE_RESET_EMMC_TM>,
+                 <&rst_pipe LS2010_PIPE_RESET_EMMC_RX>;
+        reset-names = "axi", "ahb", "core", "tx", "tm", "rx";
+        bus-width = <8>;
+        non-removable;
+        cap-mmc-highspeed;
+        max-frequency = <50000000>;
+        sdhci-caps-mask = <0x00000007 0x18500000>;
+        linkedsemi,pipe-sys = <&pipe_syscon>;
+    };
+...

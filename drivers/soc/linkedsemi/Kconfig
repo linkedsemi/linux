@@ -1,5 +1,8 @@
 # SPDX-License-Identifier: GPL-2.0-only
 
+config LINKEDSEMI_SYSC
+	tristate
+
 if ARCH_LINKEDSEMI || COMPILE_TEST
 
 menu "Linkedsemi SoC drivers"

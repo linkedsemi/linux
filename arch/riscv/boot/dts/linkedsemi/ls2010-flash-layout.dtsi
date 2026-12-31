@@ -1,16 +1,13 @@
 // SPDX-License-Identifier: (GPL-2.0 OR MIT)
 /* Copyright (c) 2026 Linkedsemi */
-/* LS2010 unified SPI-NOR flash controller nodes + partition table — shared
+/* LS2010 unified SPI-NOR flash controller nodes + partition table - shared
  * by U-Boot and Kernel, and identical for both machines (ls2010-default /
- * ls2010-default-protium).  Final user-approved 9-partition design layout
- * (128 MiB): secure-image placeholder at 0 (E906 secure core firmware,
- * design G1, delivery pending), u-boot (OpenSBI fw_payload) at 256 KiB,
- * u-boot-env at 2944 KiB, kernel at 3072 KiB, A/B rootfs/kernel backups,
- * pfm at 130048 KiB.  The u-boot-env partition at 2944 KiB matches the
- * vendor lsbmc_evk_defconfig CONFIG_ENV_OFFSET=0x2E0000, so no fragment
- * override is needed.  Must stay in sync with FLASH_* offsets in
- * conf/machine/*.conf and fw_env_ls2010_nor.config.  No /dts-v1/ header
- * here — it must appear only in the top-level .dts.
+ * ls2010-default-protium).  Final 64 MiB 6-partition layout for the dynamic
+ * boot chain: E906 firmware at 0, boot.itb FIT at 128 KiB, manifest at 1152
+ * KiB, u-boot-env at 1280 KiB, kernel FIT at 1408 KiB, rofs at 13952 KiB, rwfs at 46720 KiB.
+ * Must stay in sync with FLASH_* offsets in conf/machine/*.conf and
+ * fw_env.config (/dev/mtd/u-boot-env 0x00000 0x20000).  No /dts-v1/ header
+ * here - it must appear only in the top-level .dts.
  */
 
 &spi1 {
@@ -36,21 +33,13 @@
 		compatible = "jedec,spi-nor";
 		reg = <0>;
 		/*
-		 * 400 MHz SSI input clock / BAUDR 4 = 100 MHz.
-		 * rx-sample-delay-steps = <5> writes RX_SAMPLE_DLY = 5 directly
-		 * (5 × 2.5 ns = 12.5 ns); both step 4 and 5 tested OK at 100 MHz.
-		 * Reads use the
-		 * HSSI internal AXI DMA path (1-1-4 selected); writes use the
-		 * normal 1-1-1 PIO path.
+		 * 400 MHz SSI input clock / BAUDR 4 = 100 MHz.  RX sample
+		 * delay 5 steps (5 x 2.5 ns = 12.5 ns).  TX is single-line
+		 * (1-1-1 page program); RX is quad (1-1-4 read through the
+		 * HSSI internal AXI DMA path).
 		 */
 		spi-max-frequency = <100000000>;
 		rx-sample-delay-steps = <5>;
-		/*
-		 * tx=1 permits only 1-1-1 page program (0x12) and rejects
-		 * 1-1-4 PP (0x34); rx=4 selects the 1-1-4 read (0x6b/0x6c)
-		 * while 1-4-4/1-2-2 reads are rejected, so Linux selects
-		 * write 1-1-1 and read 1-1-4.
-		 */
 		spi-tx-bus-width = <1>;
 		spi-rx-bus-width = <4>;
 
@@ -59,56 +48,27 @@
 			#address-cells = <1>;
 			#size-cells = <1>;
 
-			/* secure-image: 0x0 ~ 0x40000 (0 ~ 256 KiB, 0xFF placeholder) */
-			partition@0 {
-				label = "secure-image";
-				reg = <0x0 0x40000>;
-			};
-			/* u-boot: 0x40000 ~ 0x2E0000 (256 ~ 2944 KiB, OpenSBI
-			 * fw_payload, budget = FLASH_UBOOT_ENV_OFFSET 2944
-			 * - FLASH_SECURE_IMAGE_SIZE 256 = 2688 KiB) */
-			partition@40000 {
-				label = "u-boot";
-				reg = <0x40000 0x2A0000>;
-			};
-			/* u-boot-env: 0x2E0000 ~ 0x300000 (2944 ~ 3072 KiB,
-			 * CONFIG_ENV_OFFSET = 0x2E0000, vendor defconfig default) */
-			partition@2E0000 {
-				label = "u-boot-env";
-				reg = <0x2E0000 0x20000>;
-			};
-			/* kernel: 0x300000 ~ 0xD00000 (3072 ~ 13312 KiB, 10 MiB FIT) */
-			partition@300000 {
-				label = "kernel";
-				reg = <0x300000 0xA00000>;
-			};
-			/* rofs: 0xD00000 ~ 0x3A00000 (13312 ~ 59392 KiB, 45 MiB) */
-			partition@D00000 {
-				label = "rofs";
-				reg = <0xD00000 0x2D00000>;
-			};
-			/* rwfs: 0x3A00000 ~ 0x4800000 (59392 ~ 73728 KiB, 14 MiB,
-			 * RWFS_SIZE = 14680064 bytes) */
-			partition@3A00000 {
-				label = "rwfs";
-				reg = <0x3A00000 0xE00000>;
-			};
-			/* bak-rofs: 0x4800000 ~ 0x7500000 (73728 ~ 119808 KiB, 45 MiB) */
-			partition@4800000 {
-				label = "bak-rofs";
-				reg = <0x4800000 0x2D00000>;
-			};
-			/* bak-kernel: 0x7500000 ~ 0x7F00000 (119808 ~ 130048 KiB,
-			 * 10 MiB FIT backup) */
-			partition@7500000 {
-				label = "bak-kernel";
-				reg = <0x7500000 0xA00000>;
-			};
-			/* pfm: 0x7F00000 ~ 0x8000000 (130048 ~ 131072 KiB, 1 MiB) */
-			partition@7F00000 {
-				label = "pfm";
-				reg = <0x7F00000 0x100000>;
-			};
+			/* e906-firmware: 0x0 ~ 0x20000 (0 ~ 128 KiB), E906 boot_ram + zephyr.
+			 * BootROM imageHeader_t sits at flash offset 0; ITB is fixed at
+			 * 0x20000 by raptor_e906 main.c ITB_FLASH_OFFSET + base_offset. */
+			partition@0 { label = "e906-firmware"; reg = <0x0 0x20000>; };
+
+			/* u-boot: 0x20000 ~ 0x140000 (128 ~ 1280 KiB), boot.itb (FIT -E)
+			 * at 0x20000 + manifest at 0x120000: fw_dynamic.bin + u-boot-nodtb + zsb + dtb */
+			partition@20000 { label = "u-boot"; reg = <0x20000 0x120000>; };
+
+			/* u-boot-env: 0x140000 ~ 0x160000 (1280 ~ 1408 KiB, 128 KiB),
+			 * CONFIG_ENV_OFFSET must be 0x140000 */
+			partition@140000 { label = "u-boot-env"; reg = <0x140000 0x20000>; };
+
+			/* kernel: 0x160000 ~ 0xDA0000 (1408 ~ 13952 KiB, 12.25 MiB FIT) */
+			partition@160000 { label = "kernel"; reg = <0x160000 0xC40000>; };
+
+			/* rofs: 0xDA0000 ~ 0x2DA0000 (13952 ~ 46720 KiB, 32 MiB) */
+			partition@DA0000 { label = "rofs"; reg = <0xDA0000 0x2000000>; };
+
+			/* rwfs: 0x2DA0000 ~ 0x4000000 (46720 ~ 65536 KiB, 18.375 MiB) */
+			partition@2DA0000 { label = "rwfs"; reg = <0x2DA0000 0x1260000>; };
 		};
 	};
 };

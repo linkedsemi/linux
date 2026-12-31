@@ -15,25 +15,13 @@
 	soc {
 		pinctrl: pinctrl@a0003000 {
 			compatible = "linkedsemi,ls2010-pinctrl";
-			reg = <0x0 0xa0003000 0x0 0xc00>;
+			reg = <0x0 0xa0003000 0x0 0x1000>;
 			#pinctrl-cells = <0>;
 
 			/*
-			 * Mux-only states: declare function + groups only.
-			 * Pins 5..12 (GPV0-3 / GPN0-2 / GPBB6) have no
-			 * confirmed pad-register mapping yet (manual 1.4.2 Pin
-			 * Description is TBD), so pinconf properties
-			 * (bias-pull-up/down, bias-disable, input-enable,
-			 * input-schmitt, drive-strength, ...) must not be
-			 * added to these states: applying them fails with
-			 * -ENOTSUPP and breaks the consumer probe
-			 * (i2c0@96002000 / i2c1@96003000 / spi0@62000000).
-			 */
-			/*
-			 * First-batch bound states.  Each state names a group /
-			 * function from the pinctrl driver data table
-			 * (i2c0_scl & i2c0_sda belong to function "i2c0",
-			 * spi0_* to "spi0").
+			 * Each state names a function and groups from the pinctrl
+			 * driver data table; states that configure pad electrical
+			 * properties include the supported pinconf properties.
 			 */
 			i2c0_default: i2c0-default-state {
 				function = "i2c0";
@@ -64,7 +52,7 @@
 			};
 
 			/* ============================================================
-			 * JTAG master (3.3V) — DRV-EXISTS
+			 * JTAG master (3.3V)
 			 * GPIOQ0-4 (JTAGMS bank), PB4SCUD12RNC_X pad, DVDD18_BMC.
 			 * Two functions: gpio (func1) and mjtag (func2).
 			 * func3-5 have no jtagms registers.
@@ -81,7 +69,6 @@
 
 			/* ============================================================
 			 * I2C2-3: GPIOV4-7 (PBCSUD16_WDDNW_3V_Y, DVDD33_SMB0)
-			 * DRV-MISSING
 			 * ============================================================ */
 			i2c2_default: i2c2-default-state {
 				function = "i2c2";
@@ -95,7 +82,6 @@
 
 			/* ============================================================
 			 * I2C4-7: GPIOW0-7 (PBCSUD16_WDDNW_3V_Y, DVDD33_SMB1)
-			 * DRV-MISSING
 			 * ============================================================ */
 			i2c4_default: i2c4-default-state {
 				function = "i2c4";
@@ -119,7 +105,6 @@
 
 			/* ============================================================
 			 * I2C8-11: GPIOX0-7 (PBCSUD16_WDDNW_3V_Y, DVDD33_BMC)
-			 * DRV-MISSING
 			 * ============================================================ */
 			i2c8_default: i2c8-default-state {
 				function = "i2c8";
@@ -143,7 +128,6 @@
 
 			/* ============================================================
 			 * I2C12-15: GPIOI0-7 (PBCSUD16_WDDNW_3V_X, DVDD33_HVI3C0)
-			 * DRV-MISSING
 			 * Shares GPIOI0-7 with I3C12-15 via different funcN.
 			 * ============================================================ */
 			i2c12_default: i2c12-default-state {
@@ -168,32 +152,34 @@
 
 			/* ============================================================
 			 * I3C HVI3C0-3: GPIOL0-7 (PBCSUD16_WDDNW_3V_Y, DVDD33_HVI3C1)
-			 * DRV-MISSING
 			 * High-voltage I3C channels.
 			 * ============================================================ */
 			i3c_hv0_default: i3c-hv0-default-state {
 				function = "i3c_hv0";
 				groups = "i3c_hv0_scl", "i3c_hv0_sda";
+				drive-strength = <2>;
 			};
 
 			i3c_hv1_default: i3c-hv1-default-state {
 				function = "i3c_hv1";
 				groups = "i3c_hv1_scl", "i3c_hv1_sda";
+				drive-strength = <2>;
 			};
 
 			i3c_hv2_default: i3c-hv2-default-state {
 				function = "i3c_hv2";
 				groups = "i3c_hv2_scl", "i3c_hv2_sda";
+				drive-strength = <2>;
 			};
 
 			i3c_hv3_default: i3c-hv3-default-state {
 				function = "i3c_hv3";
 				groups = "i3c_hv3_scl", "i3c_hv3_sda";
+				drive-strength = <2>;
 			};
 
 			/* ============================================================
 			 * I3C4-11: GPIOJ/K (rpt_gpio_lvi3c, DVDD10_LVI3C0/1, 1.0V only)
-			 * DRV-MISSING
 			 * Low-voltage I3C; GPIOJ/K are ODE-capable (unique among all
 			 * pad types).  These pins are triple-shared with UART crossbar
 			 * pads (pad_uart0-11) and I3C via different funcN.
@@ -201,71 +187,81 @@
 			i3c4_default: i3c4-default-state {
 				function = "i3c4";
 				groups = "i3c4_scl", "i3c4_sda";
+				drive-strength = <2>;
 			};
 
 			i3c5_default: i3c5-default-state {
 				function = "i3c5";
 				groups = "i3c5_scl", "i3c5_sda";
+				drive-strength = <2>;
 			};
 
 			i3c6_default: i3c6-default-state {
 				function = "i3c6";
 				groups = "i3c6_scl", "i3c6_sda";
+				drive-strength = <2>;
 			};
 
 			i3c7_default: i3c7-default-state {
 				function = "i3c7";
 				groups = "i3c7_scl", "i3c7_sda";
+				drive-strength = <2>;
 			};
 
 			i3c8_default: i3c8-default-state {
 				function = "i3c8";
 				groups = "i3c8_scl", "i3c8_sda";
+				drive-strength = <2>;
 			};
 
 			i3c9_default: i3c9-default-state {
 				function = "i3c9";
 				groups = "i3c9_scl", "i3c9_sda";
+				drive-strength = <2>;
 			};
 
 			i3c10_default: i3c10-default-state {
 				function = "i3c10";
 				groups = "i3c10_scl", "i3c10_sda";
+				drive-strength = <2>;
 			};
 
 			i3c11_default: i3c11-default-state {
 				function = "i3c11";
 				groups = "i3c11_scl", "i3c11_sda";
+				drive-strength = <2>;
 			};
 
 			/* ============================================================
 			 * I3C12-15: GPIOI0-7 (PBCSUD16_WDDNW_3V_X, DVDD33_HVI3C0)
-			 * DRV-MISSING
 			 * Shares GPIOI0-7 with I2C12-15 via different funcN.
 			 * ============================================================ */
 			i3c12_default: i3c12-default-state {
 				function = "i3c12";
 				groups = "i3c12_scl", "i3c12_sda";
+				drive-strength = <2>;
 			};
 
 			i3c13_default: i3c13-default-state {
 				function = "i3c13";
 				groups = "i3c13_scl", "i3c13_sda";
+				drive-strength = <2>;
 			};
 
 			i3c14_default: i3c14-default-state {
 				function = "i3c14";
 				groups = "i3c14_scl", "i3c14_sda";
+				drive-strength = <2>;
 			};
 
 			i3c15_default: i3c15-default-state {
 				function = "i3c15";
 				groups = "i3c15_scl", "i3c15_sda";
+				drive-strength = <2>;
 			};
 
 			/* ============================================================
 			 * UART crossbar: 16 IP UART channels x 14 physical pads.
-			 * DRV-EXISTS.
 			 * GPIOJ/K (rpt_gpio_lvi3c, DVDD10, 1.0V only).
 			 *
 			 * The driver registers 14 pad direction groups
@@ -283,74 +279,74 @@
 			 * ============================================================ */
 			ip_uart0_default: ip-uart0-default-state {
 				function = "ip_uart0";
-				groups = "pad_uart0-rx", "pad_uart0-tx";
+				groups = "pad_uart0-rx", "pad_uart1-tx";
 			};
 
 			ip_uart1_default: ip-uart1-default-state {
 				function = "ip_uart1";
-				groups = "pad_uart1-rx", "pad_uart1-tx";
+				groups = "pad_uart1-rx", "pad_uart2-tx";
 			};
 
 			ip_uart2_default: ip-uart2-default-state {
 				function = "ip_uart2";
-				groups = "pad_uart2-rx", "pad_uart2-tx";
+				groups = "pad_uart2-rx", "pad_uart30-tx";
 			};
 
 			ip_uart3_default: ip-uart3-default-state {
 				function = "ip_uart3";
-				groups = "pad_uart30-rx", "pad_uart30-tx";
+				groups = "pad_uart30-rx", "pad_uart4-tx";
 			};
 
 			ip_uart4_default: ip-uart4-default-state {
 				function = "ip_uart4";
-				groups = "pad_uart4-rx", "pad_uart4-tx";
+				groups = "pad_uart4-rx", "pad_uart5-tx";
 			};
 
 			ip_uart5_default: ip-uart5-default-state {
 				function = "ip_uart5";
-				groups = "pad_uart5-rx", "pad_uart5-tx";
+				groups = "pad_uart5-rx", "pad_uart6-tx";
 			};
 
 			ip_uart6_default: ip-uart6-default-state {
 				function = "ip_uart6";
-				groups = "pad_uart6-rx", "pad_uart6-tx";
+				groups = "pad_uart6-rx", "pad_uart7-tx";
 			};
 
 			ip_uart7_default: ip-uart7-default-state {
 				function = "ip_uart7";
-				groups = "pad_uart7-rx", "pad_uart7-tx";
+				groups = "pad_uart7-rx", "pad_uart8-tx";
 			};
 
 			ip_uart8_default: ip-uart8-default-state {
 				function = "ip_uart8";
-				groups = "pad_uart8-rx", "pad_uart8-tx";
+				groups = "pad_uart8-rx", "pad_uart9-tx";
 			};
 
 			ip_uart9_default: ip-uart9-default-state {
 				function = "ip_uart9";
-				groups = "pad_uart9-rx", "pad_uart9-tx";
+				groups = "pad_uart9-rx", "pad_uart10-tx";
 			};
 
 			ip_uart10_default: ip-uart10-default-state {
 				function = "ip_uart10";
-				groups = "pad_uart10-rx", "pad_uart10-tx";
+				groups = "pad_uart10-rx", "pad_uart11-tx";
 			};
 
 			ip_uart11_default: ip-uart11-default-state {
 				function = "ip_uart11";
-				groups = "pad_uart11-rx", "pad_uart11-tx";
+				groups = "pad_uart11-rx", "pad_uart12-tx";
 			};
 
 			/* ip_uart12: console channel -- driver refuses set_mux. */
 
 			ip_uart13_default: ip-uart13-default-state {
 				function = "ip_uart13";
-				groups = "pad_uart31-rx", "pad_uart31-tx";
+				groups = "pad_uart31-rx", "pad_uart0-tx";
 			};
 
 			ip_uart14_default: ip-uart14-default-state {
 				function = "ip_uart14";
-				groups = "pad_uart12-rx", "pad_uart12-tx";
+				groups = "pad_uart12-rx", "pad_uart31-tx";
 			};
 
 			/*
@@ -360,12 +356,12 @@
 			 */
 			ip_uart15_default: ip-uart15-default-state {
 				function = "ip_uart15";
-				groups = "pad_uart2-rx", "pad_uart2-tx";
+				groups = "pad_uart2-rx", "pad_uart30-tx";
 			};
 
 			/* ============================================================
 			 * RGMII0: GPIOR0-7 / GPIOS0-5 (PBCSUD16_WDDNW_3V_Y,
-			 *           DVDD33_RGMI0) — DRV-MISSING
+			 *           DVDD33_RGMI0)
 			 * 12 RGMII signal pins + MDC0 + MDIO0 = 14 pins.
 			 * ============================================================ */
 			rgmii0_default: rgmii0-default-state {
@@ -381,7 +377,7 @@
 
 			/* ============================================================
 			 * RGMII1: GPIOT0-7 / GPIOU0-5 (PBCSUD16_WDDNW_3V_Y,
-			 *           DVDD33_RGMI1) — DRV-MISSING
+			 *           DVDD33_RGMI1)
 			 * 12 RGMII signal pins + MDC1 + MDIO1 = 14 pins.
 			 * Pins also carry SGPM1 and UART TXD3/RXD3 alt functions.
 			 * ============================================================ */
@@ -398,7 +394,6 @@
 
 			/* ============================================================
 			 * eSPI0: GPIOM0-7 (PBCSUD16_WDDNW_3V_Y, DVDD33_ESPI0)
-			 * DRV-MISSING
 			 * 8 signals: ck, cs#, d0-d3, rst#, alt#.
 			 * ============================================================ */
 			espi0_default: espi0-default-state {
@@ -411,7 +406,7 @@
 
 			/* ============================================================
 			 * eMMC: GPIOA / GPIOEE / GPIOFF (PRWHSWCDGSD_H EMMC pad,
-			 *        DVDD33_EMMC) — DRV-MISSING
+			 *        DVDD33_EMMC)
 			 * cmd + clk + dat0-7 + cdn = 11 groups.
 			 * GPIOA is shared with SD0 via different funcN.
 			 * ============================================================ */
@@ -423,11 +418,34 @@
 					 "emmc_dat4", "emmc_dat5",
 					 "emmc_dat6", "emmc_dat7",
 					 "emmc_cdn";
+				drive-strength = <7>;
+				slew-rate = <1>;
+				input-schmitt-disable;
+			};
+
+			emmc_data_default: emmc-data-default-state {
+				function = "emmc";
+				groups = "emmc_cmd", "emmc_dat0",
+					 "emmc_dat1", "emmc_dat2",
+					 "emmc_dat3", "emmc_dat4",
+					 "emmc_dat5", "emmc_dat6",
+					 "emmc_dat7", "emmc_cdn";
+				bias-pull-up;
+			};
+
+			emmc_clk_default: emmc-clk-default-state {
+				function = "emmc";
+				groups = "emmc_clk";
+				bias-pull-down;
+			};
+
+			emmc_rst_default: emmc-rst-default-state {
+				function = "emmc";
+				groups = "emmc_rst_n";
 			};
 
 			/* ============================================================
 			 * SD0: GPIOA0-7 (PRWHSWCDGSD_H EMMC pad, DVDD33_ESPI1)
-			 * DRV-MISSING
 			 * cmd + clk + dat0-3 + cdn = 7 groups.
 			 * eSPI1 pins reassigned as SD0 on LS2010 (Delta Index 16).
 			 * GPIOA is shared with eMMC via different funcN.
@@ -442,7 +460,6 @@
 
 			/* ============================================================
 			 * SPI1: GPIOO0-7 (PBCSUD16_WDDNW_3V_Y, DVDD33_SPI1)
-			 * DRV-MISSING
 			 * Groups limited to the four registered by the Linux
 			 * pinctrl-linkedsemi driver (spi1_sck/mosi/miso/cs0).
 			 * cs1/dq2/dq3/abr/wpn pads have no driver pin group yet
@@ -456,7 +473,6 @@
 
 			/* ============================================================
 			 * SPI2: GPIOP0-6 (PBCSUD16_WDDNW_3V_Y, DVDD33_SPI2/FSPI)
-			 * DRV-MISSING
 			 * Groups limited to the four registered by the Linux
 			 * pinctrl-linkedsemi driver (spi2_sck/mosi/miso/cs0).
 			 * cs1/dq2/dq3 pads have no driver pin group yet.
@@ -471,7 +487,6 @@
 			 * PWM0-7: GPIOD0-7 (PBCSUD16_WDDNW_3V_X, DVDD33_IO1)
 			 * PWM8-15: GPIOG0-7 / GPIOH0-1 (PBCSUD16_WDDNW_3V_X,
 			 *           DVDD33_IO2)
-			 * DRV-MISSING
 			 * Each PWM is a single pin.  PWM8-15 share pins with
 			 * UART TXD/RXD, WDTRST0-3, I2C12-15 (SM1), etc.
 			 * ============================================================ */
@@ -558,7 +573,6 @@
 			/* ============================================================
 			 * TACH0-7: GPIOB0-7 (PBCSUD16_WDDNW_3V_X, DVDD33_IO0)
 			 * TACH8-15: GPIOC0-7 (PBCSUD16_WDDNW_3V_X, DVDD33_IO0/IO1)
-			 * DRV-MISSING
 			 * Each TACH is a single pin.  Shares pins with UART5/6
 			 * modem signals, SCMGPO/SCMGPI, VPI, SALT, etc.
 			 * ============================================================ */
@@ -644,31 +658,29 @@
 
 			/* ============================================================
 			 * SGPM0: GPIOAA0-4 (PBCSUD16_WDDNW_3V_Y, DVDD33_SGP0/SGP1)
-			 * DRV-MISSING
 			 * 5 signals: ck, ld, ldr, o, i.
 			 * ============================================================ */
 			sgpm0_default: sgpm0-default-state {
 				function = "sgpm0";
-				groups = "sgpm0_ck", "sgpm0_ld", "sgpm0_ldr",
+				groups = "sgpm0_ck", "sgpm0_ld",
 					 "sgpm0_o", "sgpm0_i";
 			};
 
 			/* ============================================================
 			 * SGPM1: GPIOAA5-7 + GPIOH2-3 (cross-bank)
 			 * (PBCSUD16_WDDNW_3V_Y, DVDD33_SGP0/SGP1 / DVDD33_IO2/SGP1)
-			 * DRV-MISSING
 			 * 5 signals: ck, ld, ldr, o, i.
 			 * SGPM1CK (AA5) STRAP: 0 for eSPI mode.
 			 * ============================================================ */
 			sgpm1_default: sgpm1-default-state {
 				function = "sgpm1";
-				groups = "sgpm1_ck", "sgpm1_ld", "sgpm1_ldr",
+				groups = "sgpm1_ck", "sgpm1_ld",
 					 "sgpm1_o", "sgpm1_i";
 			};
 
 			/* ============================================================
 			 * VGA HSYNC/VSYNC: GPIOS6-7 (PBCSUD16_WDDNW_3V_Y,
-			 *                  DVDD33_RGMI0/BMC) — DRV-MISSING
+			 *                  DVDD33_RGMI0/BMC)
 			 * Only 2 GPIO-muxed pins; the other 4 VGA pins (DAC) are
 			 * pure analog and do not go through pinctrl.
 			 * ============================================================ */
@@ -681,7 +693,6 @@
 			 * WDTRST0-3: GPIOG2-5 (PBCSUD16_WDDNW_3V_X, DVDD33_IO2)
 			 * WDTRST4-6: GPIOAA5-7 (PBCSUD16_WDDNW_3V_Y, DVDD33_SGP0/SGP1)
 			 * WDTRST7: GPIOH2 (PBCSUD16_WDDNW_3V_X, DVDD33_IO2/SGP1)
-			 * DRV-MISSING
 			 * Each WDTRST is a single pin.  Shares pins with PWM8-15,
 			 * SGPM1, UART, I2C, etc.
 			 * ============================================================ */
@@ -727,7 +738,6 @@
 
 			/* ============================================================
 			 * PECI: GPIOCC0-1 (rpt_gpio_peci, DVDD10_PECI, 1.0V only)
-			 * DRV-MISSING
 			 * Single group "peci".  GPIOCC is a mixed voltage domain
 			 * bank: CC0-1 = 1.0V PECI, CC2-3 = 3.3V, CC4-7 = 1.8V.
 			 * pinconf must respect 1.0V pad constraints (PU/PD/DS 2-bit
@@ -738,9 +748,28 @@
 				groups = "peci";
 			};
 
+			peci1_default: peci1-default-state {
+				function = "peci";
+				groups = "peci1";
+			};
+
+			adc_gpy_default: adc-gpy-default-state {
+				function = "adc";
+				groups = "adc_gpy";
+			};
+
+			adc_gpz_default: adc-gpz-default-state {
+				function = "adc";
+				groups = "adc_gpz";
+			};
+
+			adc_aio_default: adc-aio-default-state {
+				function = "adc";
+				groups = "adc_aio";
+			};
+
 			/* ============================================================
 			 * MDIO2/MDC2: GPIOQ0-1 (PBCSUD16_WDDNW_3V_Y, DVDD33_BMC/FSPI)
-			 * DRV-MISSING
 			 * Shares GPIOQ0-1 with JTAGMS via different funcN.
 			 * ============================================================ */
 			mdio2_default: mdio2-default-state {
@@ -748,17 +777,6 @@
 				groups = "mdc2", "mdio2";
 			};
 
-			/*
-			 * Summary:
-			 *   DRV-EXISTS: i2c0-1, spi0, fwspi, jtagms(gpio/mjtag),
-			 *               ip_uart0-15 (except 12)
-			 *   DRV-MISSING: i2c2-15, i3c_hv0-3, i3c4-15,
-			 *                rgmii0-1, espi0, emmc, sd0, spi1-2,
-			 *                pwm0-15, tach0-15, sgpm0-1, vga,
-			 *                wdtrst0-7, peci, mdio2
-			 *   Not included (dedicated/analog, no GPIO mux):
-			 *   DAC, ADC16-23, LTPI1-2, DDR, PCIe, DP, USB, PE2SG
-			 */
 		};
 	};
 };

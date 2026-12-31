@@ -1,0 +1,118 @@
+# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
+%YAML 1.2
+---
+$id: http://devicetree.org/schemas/gpio/linkedsemi,ls2010-gpio.yaml#
+$schema: http://devicetree.org/meta-schemas/core.yaml#
+
+title: Linkedsemi LS2010 GPIO controller
+
+description: |
+  The LS2010 GPIO controller provides up to 254 GPIO lines and an interrupt
+  controller. Edge interrupts are delivered through the INTR1 block.
+
+  The controller shares the 0xa0003000 register window with the pin
+  controller.  Both consumers map the window through the shared system
+  controller helper with reference counting.  The GPIO driver owns the
+  GPIO data, direction and interrupt registers for its pins, and the pin
+  controller owns pinmux and pad configuration.  The input-enable
+  registers at 0x134 + 4*group are shared between the pin controller and
+  the GPIO driver; both perform masked read-modify-write access under
+  the shared system controller lock.
+
+  As an exception for GPIO offset 250 (GPAIO4), input and output
+  preparation clears GPEYZ_AE bit 20 at offset 0x514 and GPJTAGMS_ODE
+  bit 9 at offset 0x19c under the shared system controller lock.  These
+  shared AWO registers are also updated by the pin controller: it sets
+  GPEYZ_AE bits [19:0] at offset 0x514 for the 20 external ADC inputs,
+  and clears MULTIPLEX_SEL bit 30 (SGPIO_MASTER_MULTIPLEX_SEL) at offset
+  0x2c8 for SGPIO0/1 while preserving the low 16 I2C multiplexer select
+  bits in the same register.  All other GPIO data, direction and
+  interrupt registers remain owned by the GPIO driver, and all other
+  pinmux and pad configuration remains owned by the pin controller.
+
+maintainers:
+  - Linkedsemi Software <support@linkedsemi.com>
+
+properties:
+  compatible:
+    const: linkedsemi,ls2010-gpio
+
+  reg:
+    maxItems: 1
+
+  gpio-controller: true
+
+  '#gpio-cells':
+    const: 2
+
+  interrupt-controller: true
+
+  '#interrupt-cells':
+    const: 2
+
+  interrupts:
+    maxItems: 1
+
+  interrupt-names:
+    maxItems: 1
+    items:
+      - const: intr1
+
+  ngpios:
+    minimum: 1
+    maximum: 254
+    default: 254
+
+  gpio-ranges:
+    description:
+      Maps the 254 GPIO lines to the LS2010 pin controller.
+    maxItems: 1
+
+patternProperties:
+  "^.+-hog(-[0-9]+)?$":
+    type: object
+    properties:
+      gpio-hog:
+        type: boolean
+      gpios:
+        maxItems: 1
+      input:
+        type: boolean
+      output-low:
+        type: boolean
+      output-high:
+        type: boolean
+      line-name:
+        $ref: /schemas/types.yaml#/definitions/string
+    required:
+      - gpio-hog
+      - gpios
+    additionalProperties: false
+
+required:
+  - compatible
+  - reg
+  - gpio-controller
+  - '#gpio-cells'
+  - interrupt-controller
+  - '#interrupt-cells'
+  - interrupts
+  - interrupt-names
+
+additionalProperties: false
+
+examples:
+  - |
+    gpio0: gpio@a0003000 {
+        compatible = "linkedsemi,ls2010-gpio";
+        reg = <0x0 0xa0003000 0x0 0x1000>;
+        gpio-controller;
+        #gpio-cells = <2>;
+        interrupt-controller;
+        #interrupt-cells = <2>;
+        interrupts = <139 4>;
+        interrupt-names = "intr1";
+        ngpios = <254>;
+        gpio-ranges = <&pinctrl 0 0 254>;
+    };
+...

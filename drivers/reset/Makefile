@@ -2,6 +2,7 @@
 obj-y += core.o
 obj-y += amlogic/
 obj-y += hisilicon/
+obj-$(CONFIG_RESET_LS2010) += linkedsemi/
 obj-y += starfive/
 obj-y += sti/
 obj-y += tegra/
