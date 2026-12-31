@@ -253,7 +253,7 @@ loglevel=8 ignore_loglevel ";
 };
 // &usb30 { status = "okay"; };
 &emmc {
-	max-frequency = <50000000>;
+	max-frequency = <25000000>;
 	status = "okay";
 };
 // &vhub0 { status = "okay"; };
